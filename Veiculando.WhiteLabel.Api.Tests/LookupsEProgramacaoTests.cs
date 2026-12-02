@@ -37,6 +37,31 @@ namespace Veiculando.WhiteLabel.Api.Tests
             cidades!.Should().OnlyContain(c => c.Sigla == "SP");
         }
 
+        // VEI-SUP-66: a cidade sem local da exibidora aparece so na lista do cadastro.
+        [Fact]
+        public async Task Cidades_para_cadastro_incluem_cidade_sem_local_da_exibidora()
+        {
+            var email = "lookup-cid-cad@exemplo.com";
+            await Seed.OperadorAsync(Afiliada, email, new[] { "PecaGerenciar" });
+            await Seed.LocalAsync(Afiliada, "LCID-B");
+            using (var ctx = new Veiculando.Data.Contexts.VeiculandoDataContext())
+            {
+                await ctx.Database.ExecuteSqlCommandAsync(@"
+IF NOT EXISTS (SELECT 1 FROM Cidade WHERE Codigo = 'SUP66')
+    INSERT INTO Cidade (IdEstado, Nome, Codigo, CodigoIBGE, Latitude, Longitude, DataCadastro, DataAtualizacao, StatusExibicao)
+    VALUES (1, 'Cidade Sem Local SUP66', 'SUP66', 9999966, -23, -46, GETDATE(), GETDATE(), 1);");
+            }
+
+            using var factory = new WlApiFactory(_db, Afiliada);
+            using var client = await factory.ClienteAutenticadoAsync(email, Seed.SenhaPadrao);
+
+            var cadastro = await client.GetFromJsonAsync<CidadeDto[]>("/api/wl/lookups/cidades-cadastro");
+            cadastro.Should().Contain(c => c.Nome == "Cidade Sem Local SUP66" && c.Sigla == "SP" && c.Id > 0);
+
+            var filtro = await client.GetFromJsonAsync<CidadeDto[]>("/api/wl/lookups/cidades");
+            filtro.Should().NotContain(c => c.Nome == "Cidade Sem Local SUP66");
+        }
+
         [Fact]
         public async Task Lookup_de_periodos_lista_bi_semanas_ativas()
         {

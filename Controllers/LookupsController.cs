@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Configuration;
 using Veiculando.Data.Contexts;
 using Veiculando.Domain.Enums;
+using Veiculando.WhiteLabel.Api.Configurations;
 using Veiculando.WhiteLabel.Api.Middleware;
 
 namespace Veiculando.WhiteLabel.Api.Controllers
@@ -66,6 +67,21 @@ namespace Veiculando.WhiteLabel.Api.Controllers
                 .Where(l => l.StatusExibicao == StatusExibicaoEnum.Ativo)
                 .Select(l => new { l.Cidade.Id, l.Cidade.Nome, l.Cidade.Estado.Sigla })
                 .Distinct()
+                .ToListAsync();
+
+            return Ok(cidades);
+        }
+
+        // VEI-SUP-66: cadastro de local. Catalogo nacional, sem recorte por inventario:
+        // a exibidora precisa poder cadastrar em cidade onde ainda nao tem local.
+        [HttpGet("cidades-cadastro")]
+        [Authorize(Policy = AuthorizationSetup.PecaGerenciar)]
+        public async Task<IActionResult> GetCidadesCadastro()
+        {
+            var cidades = await _db.Cidades
+                .Where(c => c.StatusExibicao == StatusExibicaoEnum.Ativo)
+                .OrderBy(c => c.Estado.Sigla).ThenBy(c => c.Nome)
+                .Select(c => new { c.Id, c.Nome, c.Estado.Sigla })
                 .ToListAsync();
 
             return Ok(cidades);
