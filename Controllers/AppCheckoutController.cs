@@ -366,7 +366,11 @@ public sealed class AppCheckoutController : ControllerBase
                     link.StatusExibicao == StatusExibicaoEnum.Ativo &&
                     link.DataInicioContrato <= DateTime.UtcNow && link.DataExpiracaoContrato >= DateTime.UtcNow));
         if (onboarding.TipoConta == "pj")
-            return query.Where(c => c.Cliente.Cnpj.Numero == onboarding.Documento);
+        {
+            // CNPJ gravado com ou sem máscara: compara só os dígitos (VEI-SUP-68).
+            var documento = CarteiraProspeccao.Digitos(onboarding.Documento);
+            return query.Where(c => c.Cliente.Cnpj.Numero.Replace(".", "").Replace("/", "").Replace("-", "").Replace(" ", "") == documento);
+        }
         return query.Where(c => false);
     }
 
