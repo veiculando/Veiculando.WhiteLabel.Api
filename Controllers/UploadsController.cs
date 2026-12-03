@@ -190,7 +190,52 @@ public sealed class UploadsController : WlCoreProxyControllerBase
     [Authorize(Policy = AuthorizationSetup.CheckingGerenciar)]
     [EnableRateLimiting(Startup.RateLimitEscrita)]
     [RequestSizeLimit(16 * 1024 * 1024)]
-    public async Task<IActionResult> FotoChecking(int idItemPI, [FromForm] IFormFile foto, CancellationToken ct)
+    public Task<IActionResult> FotoChecking(int idItemPI, [FromForm] IFormFile foto, CancellationToken ct) =>
+        GravarFotoChecking(idItemPI, foto, null, ct);
+
+    /// <summary>
+    /// VEI-SUP-32: foto da galeria pela Exibidora, uma por peça da OS, quando a OS
+    /// está sem fiscal. Grava o arquivo e o CheckingFoto da peça (mesmo caminho de
+    /// <see cref="FotoChecking"/>) e só então muda o status da OS, na mesma transação.
+    /// Antes a OS era concluída sem nenhuma foto gravada.
+    /// </summary>
+    [HttpPost("ordens-servico/{id:int}/pecas/{idPeca:int}/foto-galeria")]
+    [Authorize(Policy = AuthorizationSetup.PecaGerenciar)]
+    [EnableRateLimiting(Startup.RateLimitEscrita)]
+    [RequestSizeLimit(16 * 1024 * 1024)]
+    public async Task<IActionResult> FotoGaleriaOrdem(int id, int idPeca, [FromForm] IFormFile foto, CancellationToken ct)
+    {
+        var ordem = await _tenant.OrdensServico.AsNoTracking().Include(o => o.Pecas).SingleOrDefaultAsync(o => o.Id == id, ct);
+        if (ordem == null) return NotFound(new { message = "Ordem de serviço não encontrada." });
+        var recusa = BaixaManual.RecusaFoto(ordem.IdFiscal, ordem.Status.ToString());
+        if (recusa != null) return Conflict(new { message = recusa });
+        var pecaOrdem = ordem.Pecas.FirstOrDefault(p => p.IdPeca == idPeca);
+        if (pecaOrdem == null) return NotFound(new { message = "Esta peça não faz parte da ordem de serviço." });
+        if (pecaOrdem.Fotografada) return Conflict(new { message = "Esta peça já tem foto." });
+
+        // Item de PI da peça no período da OS: PecaPeriodoStatus -> PedidoInsercao -> item (igual ao campo).
+        var idInsercao = await _tenant.PecaPeriodoStatus.AsNoTracking()
+            .Where(p => p.IdPeca == idPeca && p.IdPeriodo == ordem.IdPeriodo && p.IdPedidoInsercao != null
+                && p.PedidoInsercao.StatusExibicao == StatusExibicaoEnum.Ativo)
+            .OrderByDescending(p => p.Id).Select(p => p.IdPedidoInsercao).FirstOrDefaultAsync(ct);
+        var idItemPI = idInsercao == null ? null : await _tenant.PedidoInsercaoItens.AsNoTracking()
+            .Where(i => i.IdPedidoInsercao == idInsercao && i.PedidoItem.IdPeca == idPeca)
+            .Select(i => (int?)i.IdPedidoItem).FirstOrDefaultAsync(ct);
+        if (idItemPI == null)
+            return Conflict(new { message = "A peça não tem PI ativo no período desta ordem de serviço." });
+
+        string status = null;
+        var resultado = await GravarFotoChecking(idItemPI.Value, foto, async () =>
+        {
+            var atual = await _tenant.OrdensServico.Include(o => o.Pecas).SingleAsync(o => o.Id == id, ct);
+            if (!atual.RegistrarFotoGaleria(idPeca, DateTimeOffset.UtcNow))
+                throw new DbUpdateConcurrencyException("A ordem de serviço mudou antes da foto ser registrada.");
+            status = atual.Status.ToString();
+        }, ct);
+        return resultado is OkObjectResult ? Ok(new { Status = status }) : resultado;
+    }
+
+    private async Task<IActionResult> GravarFotoChecking(int idItemPI, IFormFile foto, Func<Task> antesDeSalvar, CancellationToken ct)
     {
         var item = await _tenant.PedidoInsercaoItens
             .Include(i => i.PedidoItem.Peca.Local)
@@ -241,6 +286,7 @@ public sealed class UploadsController : WlCoreProxyControllerBase
             var evidence = new CheckingFoto(checkingItem, WlUploadReferences.Prefix + file.Key, null,
                 checked((int)file.Size), new Geolocalizacao(0, 0), metadata, null, actor);
             checkingItem.RegistrarFoto(evidence);
+            if (antesDeSalvar != null) await antesDeSalvar();
             await _db.SaveChangesAsync(ct);
             transaction.Commit();
             gravada = evidence;

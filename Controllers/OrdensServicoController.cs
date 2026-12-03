@@ -414,20 +414,6 @@ namespace Veiculando.WhiteLabel.Api.Controllers
             return Ok(new { Status = ordem.Status.ToString() });
         }
 
-        [HttpPost("{id:int}/foto-galeria")]
-        [EnableRateLimiting(Startup.RateLimitEscrita)]
-        public async Task<IActionResult> FotoGaleria(int id, [FromForm] Microsoft.AspNetCore.Http.IFormFile foto, CancellationToken ct)
-        {
-            var ordem = await CarregarComDetalhesAsync(id, ct);
-            if (ordem == null) return NotFound(new { message = "Ordem de serviço não encontrada." });
-            if (foto == null || foto.Length == 0) return BadRequest(new { message = "Selecione uma foto da galeria." });
-            var recusa = BaixaManual.RecusaFoto(ordem.IdFiscal, ordem.Status.ToString());
-            if (recusa != null) return Conflict(new { message = recusa });
-            ordem.RegistrarFotoGaleria();
-            await _db.SaveChangesAsync(ct);
-            return Ok(new { Status = ordem.Status.ToString() });
-        }
-
         [HttpGet("{id:int}/historico")]
         public async Task<IActionResult> GetHistorico(int id, CancellationToken ct)
         {
@@ -505,7 +491,10 @@ namespace Veiculando.WhiteLabel.Api.Controllers
                 .Where(p => p.Peca != null)
                 .Select(p => new
                 {
+                    p.IdPeca,
                     p.Peca.Codigo,
+                    // VEI-SUP-32: a Exibidora envia a foto da galeria por peça.
+                    p.Fotografada,
                     LocalCodigo = p.Peca.Local?.Codigo,
                     LocalDescricao = p.Peca.Local?.Descricao,
                     Cidade = p.Peca.Local?.Cidade?.Nome,
