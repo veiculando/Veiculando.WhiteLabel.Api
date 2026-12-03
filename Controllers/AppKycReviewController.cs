@@ -175,7 +175,8 @@ public sealed class AppKycReviewController : ControllerBase
         var coreUser = await _db.UsuariosAnunciantes.Include(u => u.Agencia)
             .SingleOrDefaultAsync(u => u.Email.Endereco == userEmail, ct);
         if (coreUser != null && (coreUser.Agencia == null ||
-            coreUser.Agencia.Cnpj.Numero != (onboarding.TipoConta == "ag" ? onboarding.Documento : afiliada.Cnpj.Numero) ||
+            CarteiraProspeccao.Digitos(coreUser.Agencia.Cnpj.Numero) !=
+                CarteiraProspeccao.Digitos(onboarding.TipoConta == "ag" ? onboarding.Documento : afiliada.Cnpj.Numero) ||
             coreUser.StatusAprovacao != StatusUsuarioEnum.Aprovado || !coreUser.EmailConfirmado ||
             coreUser.StatusExibicao != StatusExibicaoEnum.Ativo))
             return Conflict(new { message = "Este e-mail já possui outra identidade ou um acesso comercial bloqueado no Core." });
@@ -229,7 +230,8 @@ public sealed class AppKycReviewController : ControllerBase
         }
         else
         {
-            agency = await _db.Agencias.SingleOrDefaultAsync(a => a.Cnpj.Numero == onboarding.Documento, ct);
+            var documentoAgencia = CarteiraProspeccao.Digitos(onboarding.Documento);
+            agency = await _db.Agencias.SingleOrDefaultAsync(a => a.Cnpj.Numero.Replace(".", "").Replace("/", "").Replace("-", "").Replace(" ", "") == documentoAgencia, ct);
             if (agency != null && agency.StatusExibicao != StatusExibicaoEnum.Ativo)
                 return Conflict(new { message = "Esta agência já está inativa no Core." });
             if (agency == null)
