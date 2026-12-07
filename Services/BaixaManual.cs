@@ -12,7 +12,7 @@ namespace Veiculando.WhiteLabel.Api.Services
         public static string RecusaFoto(int? idFiscal, string status)
         {
             if (idFiscal is > 0) return "Desatribua o fiscal antes de enviar a foto.";
-            if (status != "AguardandoFoto") return "O status não permite o envio da foto.";
+            if (status != "AguardandoFoto" && status != "FotoEmAndamento") return "O status não permite o envio da foto.";
             return null;
         }
     }

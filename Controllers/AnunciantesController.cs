@@ -30,15 +30,18 @@ namespace Veiculando.WhiteLabel.Api.Controllers
         private readonly VeiculandoDataContext _db;
         private readonly ITenantQueries _tenant;
         private readonly ICoreCadastroService _coreCadastro;
+        private readonly CarteiraProspeccao _carteira;
 
         public AnunciantesController(
             VeiculandoDataContext db,
             ITenantQueries tenant,
-            ICoreCadastroService coreCadastro)
+            ICoreCadastroService coreCadastro,
+            CarteiraProspeccao carteira)
         {
             _db = db;
             _tenant = tenant;
             _coreCadastro = coreCadastro;
+            _carteira = carteira;
         }
 
         /// <summary>
@@ -161,7 +164,7 @@ namespace Veiculando.WhiteLabel.Api.Controllers
 
             var cliente = await _db.Clientes
                 .AsNoTracking()
-                .FirstOrDefaultAsync(c => c.Cnpj.Numero == cnpjNumero);
+                .FirstOrDefaultAsync(c => c.Cnpj.Numero.Replace(".", "").Replace("/", "").Replace("-", "").Replace(" ", "") == cnpjNumero);
 
             if (cliente == null)
                 return NotFound(new { message = "Nenhum anunciante com este CNPJ. O cadastro pode prosseguir." });
@@ -196,10 +199,14 @@ namespace Veiculando.WhiteLabel.Api.Controllers
             if (string.IsNullOrEmpty(cnpjNumero))
                 return BadRequest(new { message = "Informe um CNPJ válido." });
 
+            // O Core valida o telefone sem checar nulo (Cliente.Validate): sem ele, 500.
+            if (string.IsNullOrWhiteSpace(request.Telefone))
+                return BadRequest(new { message = "Informe o telefone do anunciante." });
+
             // A busca por CNPJ é obrigatória antes do formulário abrir (regra de
             // UI); aqui é a garantia do servidor: nunca um segundo Cliente para
             // um CNPJ que já existe, em nenhuma afiliada.
-            var cnpjExistente = await _db.Clientes.AsNoTracking().AnyAsync(c => c.Cnpj.Numero == cnpjNumero);
+            var cnpjExistente = await _db.Clientes.AsNoTracking().AnyAsync(c => c.Cnpj.Numero.Replace(".", "").Replace("/", "").Replace("-", "").Replace(" ", "") == cnpjNumero);
             if (cnpjExistente)
                 return Conflict(new { message = "Já existe um anunciante com este CNPJ. Vincule em vez de cadastrar." });
 
@@ -208,7 +215,7 @@ namespace Veiculando.WhiteLabel.Api.Controllers
                 Id = 0,
                 // Código é gerado pelo servidor — o que vier no payload é sempre
                 // ignorado, nem ecoado nem persistido.
-                Codigo = GerarCodigoDoServidor(cnpjNumero),
+                Codigo = await _carteira.NovoCodigoClienteAsync(HttpContext.RequestAborted),
                 Nome = request.Nome,
                 RazaoSocial = request.RazaoSocial,
                 Cnpj = new Cnpj(cnpjNumero),
@@ -218,7 +225,7 @@ namespace Veiculando.WhiteLabel.Api.Controllers
                     string.IsNullOrWhiteSpace(request.Cep) ? null : new Cep(request.Cep)),
                 Cidade = request.Cidade,
                 Uf = request.Uf,
-                Telefone = string.IsNullOrWhiteSpace(request.Telefone) ? null : new Telefone(request.Telefone),
+                Telefone = new Telefone(request.Telefone),
                 InscricaoEstadual = request.InscricaoEstadual,
                 InscricaoMunicipal = request.InscricaoMunicipal,
                 PracaPagamento = request.PracaPagamento,
@@ -325,14 +332,6 @@ namespace Veiculando.WhiteLabel.Api.Controllers
             return nomes == null || nomes.Count == 0
                 ? "Venda Direta (Sem Agência)"
                 : string.Join(", ", nomes);
-        }
-
-        private static string GerarCodigoDoServidor(string cnpjNumero)
-        {
-            var baseCodigo = cnpjNumero.Length >= Cliente.CodigoMaxLength
-                ? cnpjNumero.Substring(0, Cliente.CodigoMaxLength)
-                : cnpjNumero.PadLeft(Cliente.CodigoMaxLength, '0');
-            return baseCodigo;
         }
 
         private static string SomenteDigitos(string valor) =>

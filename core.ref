@@ -229,7 +229,10 @@
 # PR Core #350 em main e contem e49960d2. SHA de `gh pr view 350 --json mergeCommit`.
 # VEI-SUP-49: aaf63787c0 e o commit de MERGE da PR Core #354 em main (promocao da
 # #353: Reatribuir tira a OS de Rascunho). Contem 7c88a524. SHA de `gh pr view 354 --json mergeCommit`.
-# VEI-RD-185: pin TEMPORARIO em 96dea0eb, head da PR Core #399 (PresencaCampo:
-# 100 m e datas na colagem/foto de campo). Contem aaf63787 via sprint-16.0.
-# RE-PIN OBRIGATORIO no commit de merge da #399 antes do merge aqui.
-96dea0ebd1ae55de01fa213d12160b6ee35f1c97
+# VEI-SUP-32: 0b48dd4187 e o commit de MERGE da PR Core #391 em main
+# (OrdemServico.RegistrarFotoGaleria por peca). Contem aaf63787, o VEI-SUP-25
+# (#389) e o VEI-SUP-23 (#392). SHA de `gh pr view 391 --json mergeCommit`.
+# VEI-RD-185: pin TEMPORARIO em 3b522c6c, head da PR Core #399 (PresencaCampo:
+# 100 m e datas na colagem/foto de campo), com a main do Core mesclada: contem
+# 0b48dd41. RE-PIN OBRIGATORIO no commit de merge da #399 antes do merge aqui.
+3b522c6c257b8bc89ff57dc7ec1996e4cf75b6f8

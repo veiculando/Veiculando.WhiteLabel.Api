@@ -125,10 +125,12 @@ namespace Veiculando.WhiteLabel.Api.Controllers
             if (onboarding.TipoConta == "ad" && (!buyer.ClienteId.HasValue || !buyer.AgenciaId.HasValue))
                 return Conflict(new { message = "Identidade de venda direta ainda não provisionada." });
 
+            // CNPJ gravado com ou sem máscara: compara só os dígitos (VEI-SUP-68).
+            var documento = CarteiraProspeccao.Digitos(onboarding.Documento);
             var desiredClientId = carteira || onboarding.TipoConta == "ag" ? request.ClientId : buyer.ClienteId;
             var client = await _db.Clientes.Include(x => x.AgenciasContratadas)
                 .SingleOrDefaultAsync(x =>
-                    (onboarding.TipoConta == "pj" ? x.Cnpj.Numero == onboarding.Documento : x.Id == desiredClientId) &&
+                    (onboarding.TipoConta == "pj" ? x.Cnpj.Numero.Replace(".", "").Replace("/", "").Replace("-", "").Replace(" ", "") == documento : x.Id == desiredClientId) &&
                     x.StatusExibicao == StatusExibicaoEnum.Ativo &&
                     x.AfiliadasVinculadas.Any(v => v.IdAfiliada == _tenant.AfiliadaId &&
                         v.Status == StatusVinculoEnum.Ativo), ct);
