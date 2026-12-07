@@ -306,7 +306,8 @@ IF NOT EXISTS (SELECT 1 FROM Periodo WHERE Id = 1)
 BEGIN
     SET IDENTITY_INSERT Periodo ON;
     INSERT INTO Periodo (Id, Codigo, Periodicidade, DataInicio, DataFim, StatusExibicao)
-    VALUES (1, 'P1', 0, GETDATE(), DATEADD(day, 14, GETDATE()), 1);
+    -- VEI-RD-185: começa 2 dias antes, para a foto de campo com horas de fila caber no período.
+    VALUES (1, 'P1', 0, DATEADD(day, -2, GETDATE()), DATEADD(day, 14, GETDATE()), 1);
     SET IDENTITY_INSERT Periodo OFF;
 END");
 

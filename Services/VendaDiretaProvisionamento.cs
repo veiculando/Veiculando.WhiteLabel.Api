@@ -30,7 +30,9 @@ public sealed class VendaDiretaProvisionamento
     public async Task<(Agencia Agencia, string Erro)> GarantirAgenciaAsync(
         Afiliada afiliada, Usuario actor, CancellationToken ct)
     {
-        var agency = await _db.Agencias.SingleOrDefaultAsync(a => a.Cnpj.Numero == afiliada.Cnpj.Numero, ct);
+        // A afiliada e a agência podem ter o CNPJ gravado em formatos diferentes (VEI-SUP-68).
+        var cnpjAfiliada = CarteiraProspeccao.Digitos(afiliada.Cnpj.Numero);
+        var agency = await _db.Agencias.SingleOrDefaultAsync(a => a.Cnpj.Numero.Replace(".", "").Replace("/", "").Replace("-", "").Replace(" ", "") == cnpjAfiliada, ct);
         if (agency != null && agency.StatusExibicao != StatusExibicaoEnum.Ativo)
             return (null, "A agência de venda direta está inativa no Core.");
         if (agency != null) return (agency, null);

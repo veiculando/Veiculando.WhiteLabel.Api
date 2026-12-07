@@ -1,8 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.Data.Entity;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Veiculando.Data.Contexts;
@@ -188,7 +190,7 @@ namespace Veiculando.WhiteLabel.Api.Controllers
 
             var agencia = await _db.Agencias
                 .AsNoTracking()
-                .FirstOrDefaultAsync(a => a.Cnpj.Numero == cnpjNumero);
+                .FirstOrDefaultAsync(a => a.Cnpj.Numero.Replace(".", "").Replace("/", "").Replace("-", "").Replace(" ", "") == cnpjNumero);
 
             if (agencia == null)
                 return NotFound(new { message = "Nenhuma agência com este CNPJ. O cadastro pode prosseguir." });
@@ -208,8 +210,8 @@ namespace Veiculando.WhiteLabel.Api.Controllers
         }
 
         /// <summary>
-        /// Cria a agência. Agencia e AfiliadaAgencia são gravadas na mesma transação
-        /// pelo handler do core — nenhuma regra de negócio é reimplementada aqui.
+        /// Cria a agência e a vincula a esta afiliada: o handler do core grava só a
+        /// Agencia, e o vínculo vai numa segunda chamada (VEI-SUP-57).
         /// </summary>
         /// <remarks>
         /// Não existe "prazo de pagamento" neste payload. O PRD §5.5 é explícito e o
@@ -231,9 +233,20 @@ namespace Veiculando.WhiteLabel.Api.Controllers
             // A busca por CNPJ é obrigatória antes de o formulário abrir (regra de UI);
             // aqui é a garantia do servidor: nunca uma segunda Agencia para um CNPJ que
             // já existe, em nenhuma afiliada.
-            var cnpjExistente = await _db.Agencias.AsNoTracking().AnyAsync(a => a.Cnpj.Numero == cnpjNumero);
+            var cnpjExistente = await _db.Agencias.AsNoTracking().AnyAsync(a => a.Cnpj.Numero.Replace(".", "").Replace("/", "").Replace("-", "").Replace(" ", "") == cnpjNumero);
             if (cnpjExistente)
                 return Conflict(new { message = "Já existe uma agência com este CNPJ. Vincule em vez de cadastrar." });
+
+            // Campos que o Core exige, recusados aqui com mensagem para a tela (VEI-SUP-57):
+            // - Email e Telefone: o construtor de Agencia lê as notificações sem checar
+            //   nulo; vazio virava 500 "Object reference not set" (preview, 24/11).
+            // - Cep: Endereco.Cep é tipo complexo obrigatório no EF; vazio virava
+            //   "Null value for non-nullable member. Member: 'Cep'" (preview, 25/11).
+            // - Nome, Cidade e Uf: IsRequired sem mensagem, que sai em inglês
+            //   ("Field Cidade is required.").
+            var faltando = CamposObrigatoriosFaltando(request);
+            if (faltando.Count > 0)
+                return BadRequest(new { message = "Preencha: " + string.Join(", ", faltando) + "." });
 
             var command = new AgenciaCadastroCommand
             {
@@ -257,6 +270,26 @@ namespace Veiculando.WhiteLabel.Api.Controllers
             };
 
             var resposta = await _coreCadastro.SalvarAgenciaAsync(command, WlUsuarioId);
+            if (!resposta.Sucesso)
+                return RepassarResposta(resposta);
+
+            // VEI-SUP-57: o AgenciaHandler do Core grava só a Agencia. Sem o vínculo a
+            // agência não aparece na lista e a edição responde 404.
+            var id = CoreRespostaSegura.IdDoResultado(resposta.Corpo);
+            if (id == null)
+                return StatusCode(StatusCodes.Status502BadGateway, new
+                {
+                    message = "A agência foi cadastrada, mas o Core não devolveu o código dela. Busque pelo CNPJ e vincule."
+                });
+
+            var vinculo = await _coreCadastro.VincularAgenciaAsync(id.Value, WlUsuarioId);
+            if (!vinculo.Sucesso)
+                return StatusCode(vinculo.StatusCode, new
+                {
+                    message = "A agência foi cadastrada, mas não foi vinculada a esta exibidora. Busque pelo CNPJ e vincule.",
+                    detalhe = vinculo.Corpo
+                });
+
             return RepassarResposta(resposta);
         }
 
@@ -358,6 +391,21 @@ namespace Veiculando.WhiteLabel.Api.Controllers
             await _db.SaveChangesAsync();
 
             return Ok(new { vinculo.IdAgencia, vinculo.Status });
+        }
+
+        private static List<string> CamposObrigatoriosFaltando(AgenciaCadastroRequest request)
+        {
+            var campos = new (string Valor, string Rotulo)[]
+            {
+                (request.Nome, "nome fantasia"),
+                (request.RazaoSocial, "razão social"),
+                (request.Telefone, "telefone"),
+                (request.Email, "e-mail"),
+                (request.Cep, "CEP"),
+                (request.Cidade, "cidade"),
+                (request.Uf, "UF"),
+            };
+            return campos.Where(c => string.IsNullOrWhiteSpace(c.Valor)).Select(c => c.Rotulo).ToList();
         }
 
         private static string SomenteDigitos(string valor) =>

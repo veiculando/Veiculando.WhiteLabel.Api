@@ -150,17 +150,21 @@ namespace Veiculando.WhiteLabel.Api.Configurations
             {
                 client.BaseAddress = new Uri(fileServerUrl.EndsWith("/") ? fileServerUrl : fileServerUrl + "/");
             });
+            // VEI-SUP-25: segredo do upload, igual ao do FileServer. Vazio = sem cabeçalho.
+            var chaveUpload = configuration.GetValue<string>("FileServer:UploadKey");
             // Arte final do App (VEI-RD-166a): mesma rota upload/conteudo do Core, até 25 MB.
             services.AddHttpClient<IArteFinalFileServer, FileServerArteFinal>(client =>
             {
                 client.BaseAddress = new Uri(fileServerUrl.EndsWith("/") ? fileServerUrl : fileServerUrl + "/");
                 client.Timeout = TimeSpan.FromSeconds(120);
+                ChaveUploadFileServer.Aplicar(client, chaveUpload);
             });
             services.AddHttpClient<IFotoPecaFileServer, FileServerFotoPeca>(client =>
             {
                 client.BaseAddress = new Uri(fileServerUrl.EndsWith("/") ? fileServerUrl : fileServerUrl + "/");
                 // Upload de foto de até 10 MB pela rota do Core; com 15s, rede lenta pode virar 503.
                 client.Timeout = TimeSpan.FromSeconds(60);
+                ChaveUploadFileServer.Aplicar(client, chaveUpload);
             });
 
             // VEI-RD-171e: foto de checking do app de campo também no FileServer legado.
@@ -169,6 +173,7 @@ namespace Veiculando.WhiteLabel.Api.Configurations
             {
                 client.BaseAddress = new Uri(fileServerUrl.EndsWith("/") ? fileServerUrl : fileServerUrl + "/");
                 client.Timeout = TimeSpan.FromSeconds(60);
+                ChaveUploadFileServer.Aplicar(client, chaveUpload);
             });
             services.AddScoped<ICheckingFileServer>(sp => new FileServerChecking(
                 sp.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(FileServerChecking)), fileServerPublico));

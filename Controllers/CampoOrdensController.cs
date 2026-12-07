@@ -70,8 +70,41 @@ public sealed class CampoOrdensController : CampoControllerBase
         var erro = MontarFiltro(pedido, out var filtro);
         if (erro != null) return erro;
         var (ordens, total) = await Pagina(filtro, pedido, ct);
-        return Ok(new { itens = ordens.Select(o => CampoOrdensProjecao.Linha(o, OperadorId)), total,
-            pagina = pedido.Pagina, tamanho = pedido.Tamanho });
+        var itens = ordens.Select(o => CampoOrdensProjecao.Linha(o, OperadorId)).ToList();
+        await PreencherCampanhas(ordens, itens, ct);
+        return Ok(new { itens, total, pagina = pedido.Pagina, tamanho = pedido.Tamanho });
+    }
+
+    // VEI-RD-185: campanha vigente de cada peca no periodo da ordem, numa consulta so.
+    private async Task PreencherCampanhas(List<OrdemServico> ordens, List<CampoOrdemDto> itens, CancellationToken ct)
+    {
+        var pecas = ordens.SelectMany(o => o.Pecas.Select(p => p.IdPeca)).Distinct().ToArray();
+        var periodos = ordens.Select(o => o.IdPeriodo).Distinct().ToArray();
+        if (pecas.Length == 0) return;
+        var status = await _queries.PecaPeriodoStatus.AsNoTracking()
+            .Where(p => pecas.Contains(p.IdPeca) && periodos.Contains(p.IdPeriodo)
+                && (p.PedidoInsercao == null || p.PedidoInsercao.IdAfiliada == AfiliadaId)
+                && (p.PedidoReserva == null || p.PedidoReserva.IdAfiliada == AfiliadaId))
+            .Select(p => new
+            {
+                p.Id, p.IdPeca, p.IdPeriodo,
+                Nome = p.PedidoInsercao.Pedido.Campanha.Nome ?? p.PedidoReserva.Pedido.Campanha.Nome ?? p.Pedido.Campanha.Nome
+            })
+            .ToListAsync(ct);
+        var vigente = status.GroupBy(s => (s.IdPeca, s.IdPeriodo))
+            .ToDictionary(g => g.Key, g => g.OrderByDescending(s => s.Id).First().Nome);
+        foreach (var (ordem, item) in ordens.Zip(itens))
+        {
+            var nomes = ordem.Pecas
+                .Select(p => vigente.TryGetValue((p.IdPeca, ordem.IdPeriodo), out var n) ? n : null)
+                .Where(n => !string.IsNullOrWhiteSpace(n)).Distinct().OrderBy(n => n).ToList();
+            item.Campanha = nomes.Count switch
+            {
+                0 => null,
+                1 or 2 => string.Join(", ", nomes),
+                _ => $"{nomes[0]}, {nomes[1]} e mais {nomes.Count - 2}"
+            };
+        }
     }
 
     // Pacote offline: a primeira página da lista, cada ordem com o detalhe completo.
@@ -85,6 +118,7 @@ public sealed class CampoOrdensController : CampoControllerBase
         // Iniciar offline (VEI-RD-132a): o colador recebe os locais da ordem pendente
         // no pacote; o app so os mostra depois de iniciar.
         var itens = await Detalhes(ordens, ct, locaisAntesDoInicio: true);
+        await PreencherCampanhas(ordens, itens, ct);
         return Ok(new { itens, total, tamanho = pedido.Tamanho, geradoEm = DateTimeOffset.UtcNow });
     }
 
@@ -137,7 +171,9 @@ public sealed class CampoOrdensController : CampoControllerBase
         var ordem = await ComResumo(Visiveis(new FiltroListaCampo(AfiliadaId, OperadorId)))
             .FirstOrDefaultAsync(o => o.Id == id, ct);
         if (ordem == null) return NotFound(new { message = "Ordem de serviço não encontrada." });
-        return Ok((await Detalhes(new List<OrdemServico> { ordem }, ct))[0]);
+        var detalhe = await Detalhes(new List<OrdemServico> { ordem }, ct);
+        await PreencherCampanhas(new List<OrdemServico> { ordem }, detalhe, ct);
+        return Ok(detalhe[0]);
     }
 
     // Pacote offline: as consultas sao feitas uma vez para a pagina inteira,
@@ -269,10 +305,13 @@ public sealed class CampoOrdensController : CampoControllerBase
         {
             var comando = new ComandoAcaoCampo(idCliente, OperadorId, tipo, idPeca, pedido.Hora.Value,
                 pedido.Latitude, pedido.Longitude, DateTimeOffset.UtcNow);
+            // VEI-RD-185: a colagem confere datas e distancia do local.
+            var presenca = tipo == TipoAcaoCampoEnum.MarcarColagem && idPeca is int peca
+                ? await CampoPresenca.ContextoAsync(_db, id, peca, ct) : null;
             for (var tentativa = 1; ; tentativa++)
             {
                 var ordem = await _db.OrdensServico.Include(o => o.Pecas).SingleAsync(o => o.Id == id, ct);
-                registro = AcoesCampo.Executar(ordem, null, comando).Registro;
+                registro = AcoesCampo.Executar(ordem, null, comando, presenca).Registro;
                 _db.OrdemServicoAcoesCampo.Add(registro);
                 try
                 {
