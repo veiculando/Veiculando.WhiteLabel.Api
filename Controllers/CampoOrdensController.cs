@@ -189,6 +189,17 @@ public sealed class CampoOrdensController : CampoControllerBase
             .Select(f => new FotoAnterior { Id = f.Id, IdPeca = f.CheckingItem.IdPeca, DataCadastro = f.DataCadastro,
                 UrlArquivo = f.UrlArquivo, Periodo = f.CheckingItem.PedidoInsercaoItem.PedidoItem.Periodo.DataInicio })
             .ToListAsync(ct)).Where(f => CampoImagemCaminho.Checking(f.UrlArquivo) != null).ToList();
+        // VEI-SUP-71: a foto tirada na propria ordem, para o colador ver o que enviou.
+        var idsOrdens = iniciadas.Select(o => o.Id).ToArray();
+        var fotosCampo = idsOrdens.Length == 0 ? new Dictionary<(int, int), int>() : (await _db.CheckingFotos.AsNoTracking()
+            .Where(f => f.IdOrdemServicoCampo != null && idsOrdens.Contains(f.IdOrdemServicoCampo.Value)
+                && f.CheckingItem.Peca.Local.IdAfiliada == AfiliadaId
+                && f.UrlArquivo != null && f.UrlArquivo != ""
+                && (f.StatusExibicao == StatusExibicaoEnum.Ativo || f.StatusExibicao == StatusExibicaoEnum.AprovacaoPendente))
+            .Select(f => new { f.Id, IdOrdem = f.IdOrdemServicoCampo.Value, f.CheckingItem.IdPeca, f.UrlArquivo })
+            .ToListAsync(ct))
+            .Where(f => CampoImagemCaminho.Checking(f.UrlArquivo) != null)
+            .GroupBy(f => (f.IdOrdem, f.IdPeca)).ToDictionary(g => g.Key, g => g.Max(f => f.Id));
 
         return ordens.Select(ordem => {
             var resposta = CampoOrdensProjecao.Linha(ordem, OperadorId);
@@ -209,7 +220,9 @@ public sealed class CampoOrdensController : CampoControllerBase
                         return new CampoPecaDto(p.IdPeca, p.Peca.Codigo, CampanhaDe(Status(p.IdPeca, anterior?.Id))?.Nome,
                             campanha?.Nome, arte?.Motivo.Nome, p.DataColagem, p.DataFotoCampo, local.GeoLocalizacao?.Latitude,
                             local.GeoLocalizacao?.Longitude, foto == null ? null : $"/api/wl/campo/imagens/checking/{foto.Id}",
-                            arte == null ? null : $"/api/wl/campo/imagens/arte/{arte.Id}", p.Peca.Suporte?.Nome);
+                            arte == null ? null : $"/api/wl/campo/imagens/arte/{arte.Id}", p.Peca.Suporte?.Nome,
+                            fotosCampo.TryGetValue((ordem.Id, p.IdPeca), out var idFotoCampo)
+                                ? $"/api/wl/campo/imagens/checking/{idFotoCampo}" : null);
                     }).ToArray();
                     return new CampoLocalDto(local.Id, local.Endereco?.Numero, local.Codigo,
                         local.Endereco?.Logradouro, local.Endereco?.Bairro, local.Cidade?.Nome, itens);
