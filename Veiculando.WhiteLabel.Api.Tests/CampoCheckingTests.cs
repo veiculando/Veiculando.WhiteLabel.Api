@@ -139,8 +139,12 @@ INSERT Usuario_Operador (Id, IdAfiliada, Colador, Fiscal) VALUES (SCOPE_IDENTITY
         await ItemDeChecking(peca, "CKLONGE");
 
         using var form = Foto(Guid.NewGuid(), latitude: "-23.56");
-        (await Codigo(await client.PostAsync($"/api/wl/campo/ordens/{id}/pecas/{peca}/checking", form)))
-            .Should().Be(RecusaCampo.LongeDoLocal);
+        var recusa = await client.PostAsync($"/api/wl/campo/ordens/{id}/pecas/{peca}/checking", form);
+        recusa.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        var corpo = await recusa.Content.ReadFromJsonAsync<JsonElement>();
+        corpo.GetProperty("codigo").GetString().Should().Be(RecusaCampo.LongeDoLocal);
+        // O APK antigo mostra a message: precisa explicar o motivo.
+        corpo.GetProperty("message").GetString().Should().Contain("longe do local");
         factory.Uploads.Files.Should().BeEmpty();
 
         var semColagem = await Ordem(client, op, peca, colar: false);
