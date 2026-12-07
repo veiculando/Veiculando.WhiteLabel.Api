@@ -40,6 +40,9 @@ namespace Veiculando.WhiteLabel.Api.Controllers
                 RecusaCampo.PecaNaoColada => "A colagem desta peça ainda não foi marcada.",
                 RecusaCampo.CheckingJaRealizado => "Outro operador já registrou a foto desta peça.",
                 RecusaCampo.CheckingIndisponivel => "O checking desta peça não está disponível. Avise a exibidora.",
+                // VEI-RD-185: texto legível também para o APK antigo, que mostra a message.
+                RecusaCampo.LongeDoLocal => "Você estava longe do local. Registre a colagem e a foto junto ao painel.",
+                RecusaCampo.ForaDaData => "Fora das datas desta ordem. A colagem e a foto valem de 7 dias antes até o fim do período.",
                 IdClienteReutilizado => "Este identificador já foi usado em outra ação.",
                 OrdemAlterada => "A ordem foi alterada por outra ação. Sincronize e tente novamente.",
                 _ => "A ação de campo foi recusada."
