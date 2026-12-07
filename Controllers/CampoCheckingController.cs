@@ -84,8 +84,11 @@ public sealed class CampoCheckingController : CampoControllerBase
         // Pre-condicoes do Core antes de subir o arquivo. Sem item, o Core so
         // devolve checking_indisponivel depois de todas as outras recusas.
         var ordemAtual = await _db.OrdensServico.AsNoTracking().Include(o => o.Pecas).SingleAsync(o => o.Id == id, ct);
+        // VEI-RD-185: foto so dentro do periodo e a ate 100 m do local.
+        var presenca = await CampoPresenca.ContextoAsync(_db, id, idPeca, ct);
         var previa = CheckingColagemCampo.Executar(ordemAtual, null, null, null, new ComandoCheckingCampo(idCliente, OperadorId,
-            idPeca, pedido.Hora.Value, pedido.Latitude.Value, pedido.Longitude.Value, null, null, null, null, 0, recebido), null);
+            idPeca, pedido.Hora.Value, pedido.Latitude.Value, pedido.Longitude.Value, null, null, null, null, 0, recebido), null,
+            presenca);
         if (previa.CodigoRecusa != RecusaCampo.CheckingIndisponivel)
             return RecusarCampo(previa.CodigoRecusa);
 

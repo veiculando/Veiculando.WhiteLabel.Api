@@ -242,6 +242,11 @@ INSERT Usuario_Operador (Id, IdAfiliada, Colador, Fiscal) VALUES (SCOPE_IDENTITY
         var p = dto.GetProperty("locais")[0].GetProperty("pecas")[0];
         p.GetProperty("anterior").GetString().Should().Be("Campanha Teste");
         p.GetProperty("atual").GetString().Should().Be("Campanha Teste");
+        // VEI-RD-185: a ordem traz o nome da campanha para o app mostrar no lugar da OS.
+        dto.GetProperty("campanha").GetString().Should().Be("Campanha Teste");
+        (await client.GetFromJsonAsync<JsonElement>("/api/wl/campo/ordens?tamanho=100")).GetProperty("itens")
+            .EnumerateArray().Single(o => o.GetProperty("id").GetInt32() == id)
+            .GetProperty("campanha").GetString().Should().Be("Campanha Teste");
         p.GetProperty("motivo").GetString().Should().Be("Motivo Campo");
         p.GetProperty("fotoAnteriorUrl").GetString().Should().Be($"/api/wl/campo/imagens/checking/{fotoId}");
         p.GetProperty("arteAtualUrl").GetString().Should().Be($"/api/wl/campo/imagens/arte/{arteId}");

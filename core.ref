@@ -232,4 +232,7 @@
 # VEI-SUP-32: 0b48dd4187 e o commit de MERGE da PR Core #391 em main
 # (OrdemServico.RegistrarFotoGaleria por peca). Contem aaf63787, o VEI-SUP-25
 # (#389) e o VEI-SUP-23 (#392). SHA de `gh pr view 391 --json mergeCommit`.
-0b48dd4187411dd908b08852b02a4f59c28d6340
+# VEI-RD-185: 4fcebffac5 e o commit de MERGE da PR Core #399 em sprint-16.0
+# (PresencaCampo: 100 m e datas na colagem/foto de campo). Contem 0b48dd41 (main).
+# SHA de `gh pr view 399 --json mergeCommit`.
+4fcebffac57e9a86880258581db04ca795e64311

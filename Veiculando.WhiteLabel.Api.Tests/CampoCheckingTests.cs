@@ -102,7 +102,8 @@ INSERT Usuario_Operador (Id, IdAfiliada, Colador, Fiscal) VALUES (SCOPE_IDENTITY
         return item.IdPedidoItem;
     }
 
-    private static MultipartFormDataContent Foto(Guid idCliente, bool comPosicao = true, DateTimeOffset? hora = null)
+    private static MultipartFormDataContent Foto(Guid idCliente, bool comPosicao = true, DateTimeOffset? hora = null,
+        string latitude = "-23.55")
     {
         var form = new MultipartFormDataContent();
         var bytes = new ByteArrayContent(Convert.FromBase64String(
@@ -113,7 +114,7 @@ INSERT Usuario_Operador (Id, IdAfiliada, Colador, Fiscal) VALUES (SCOPE_IDENTITY
         form.Add(new StringContent((hora ?? Hora).ToString("O", CultureInfo.InvariantCulture)), "hora");
         if (comPosicao)
         {
-            form.Add(new StringContent("-23.55"), "latitude");
+            form.Add(new StringContent(latitude), "latitude");
             form.Add(new StringContent("-46.63"), "longitude");
         }
         form.Add(new StringContent("Pixel 8"), "modelo");
@@ -126,6 +127,26 @@ INSERT Usuario_Operador (Id, IdAfiliada, Colador, Fiscal) VALUES (SCOPE_IDENTITY
     {
         resp.StatusCode.Should().Be(HttpStatusCode.Conflict, await resp.Content.ReadAsStringAsync());
         return (await resp.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("codigo").GetString();
+    }
+
+    [Fact]
+    public async Task Foto_e_colagem_longe_do_local_sao_recusadas_sem_subir_arquivo()
+    {
+        // VEI-RD-185: o local fica em -23.55/-46.63; -23.56 fica a ~1,1 km.
+        var (factory, client, op, peca) = await Preparar("longe");
+        using var f = factory; using var c = client;
+        var id = await Ordem(client, op, peca);
+        await ItemDeChecking(peca, "CKLONGE");
+
+        using var form = Foto(Guid.NewGuid(), latitude: "-23.56");
+        (await Codigo(await client.PostAsync($"/api/wl/campo/ordens/{id}/pecas/{peca}/checking", form)))
+            .Should().Be(RecusaCampo.LongeDoLocal);
+        factory.Uploads.Files.Should().BeEmpty();
+
+        var semColagem = await Ordem(client, op, peca, colar: false);
+        var longe = new { idCliente = Guid.NewGuid(), hora = Hora, latitude = -23.56, longitude = -46.63 };
+        (await Codigo(await client.PostAsJsonAsync($"/api/wl/campo/ordens/{semColagem}/pecas/{peca}/colagem", longe)))
+            .Should().Be(RecusaCampo.LongeDoLocal);
     }
 
     [Fact]

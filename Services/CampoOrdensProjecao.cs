@@ -27,6 +27,8 @@ public sealed class CampoOrdemDto
     public CampoProgressoDto Progresso { get; init; }
     public string Acao { get; init; }
     public DateTimeOffset? DataInicio { get; init; }
+    // VEI-RD-185: nome da(s) campanha(s) das pecas no periodo; o app mostra no lugar da OS.
+    public string Campanha { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<CampoLocalDto> Locais { get; set; }
 }
