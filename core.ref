@@ -235,6 +235,6 @@
 # VEI-RD-185: 4fcebffac5 e o commit de MERGE da PR Core #399 em sprint-16.0
 # (PresencaCampo: 100 m e datas na colagem/foto de campo). Contem 0b48dd41 (main).
 # SHA de `gh pr view 399 --json mergeCommit`.
-# VEI-RD-185 (revisao): pin TEMPORARIO em da9ae992, head da PR Core #400 (margem
-# de 150 m e foto na janela da colagem). Contem 4fcebffa. RE-PIN no merge da #400.
-da9ae9921ffd44dfd7b23464a0792e90b733c183
+# VEI-RD-185 (revisao): 34a1212f5f e o commit de MERGE da PR Core #400 em sprint-16.0
+# (margem de 150 m e foto na janela da colagem). Contem 4fcebffa.
+34a1212f5fe8932000f8e26af346761e4508cc25
