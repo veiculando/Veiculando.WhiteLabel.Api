@@ -172,6 +172,18 @@ INSERT Usuario_Operador (Id, IdAfiliada, Colador, Fiscal) VALUES (SCOPE_IDENTITY
             ordem.Status.Should().Be(StatusOrdemServicoEnum.Concluida);
         }
 
+        // VEI-SUP-71: a ordem devolve a foto que acabou de ser tirada, e a rota de imagem a serve.
+        int idFoto;
+        using (var ctx = new VeiculandoDataContext())
+            idFoto = (await ctx.CheckingFotos.SingleAsync(x => x.IdClienteAcao == idCliente)).Id;
+        var detalhe = await client.GetFromJsonAsync<JsonElement>($"/api/wl/campo/ordens/{id}");
+        var pecaDto = detalhe.GetProperty("locais")[0].GetProperty("pecas")[0];
+        pecaDto.GetProperty("fotoCampoUrl").GetString().Should().Be($"/api/wl/campo/imagens/checking/{idFoto}");
+        pecaDto.GetProperty("fotoAnteriorUrl").ValueKind.Should().Be(JsonValueKind.Null, "a foto do periodo atual nao e a 'anterior'");
+        var img = await client.GetAsync($"/api/wl/campo/imagens/checking/{idFoto}");
+        img.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await img.Content.ReadAsByteArrayAsync()).Should().Equal(arquivo.Value.Bytes);
+
         using var repetido = Foto(idCliente);
         (await (await client.PostAsync(rota, repetido)).Content.ReadAsStringAsync()).Should().Be(texto);
         factory.Uploads.Files.Should().ContainSingle();

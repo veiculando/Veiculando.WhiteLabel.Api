@@ -54,7 +54,9 @@ public sealed class CampoImagensController : CampoControllerBase
                 && f.CheckingItem.Checking.PedidoInsercao.IdAfiliada == AfiliadaId
                 && (f.StatusExibicao == StatusExibicaoEnum.Ativo || f.StatusExibicao == StatusExibicaoEnum.AprovacaoPendente)
                 && ordens.Any(o => o.Pecas.Any(p => p.IdPeca == f.CheckingItem.IdPeca)
-                    && f.CheckingItem.PedidoInsercaoItem.PedidoItem.Periodo.DataInicio < o.Periodo.DataInicio))
+                    && (f.CheckingItem.PedidoInsercaoItem.PedidoItem.Periodo.DataInicio < o.Periodo.DataInicio
+                        // VEI-SUP-71: a foto tirada nesta propria ordem.
+                        || f.IdOrdemServicoCampo == o.Id)))
             .Select(f => f.UrlArquivo).FirstOrDefaultAsync(ct);
         var origem = CampoImagemCaminho.Checking(foto);
         if (origem == null) return NotFound();
