@@ -122,7 +122,7 @@ namespace Veiculando.WhiteLabel.Api.Tests
         private static async Task<int> OperadorCampoAsync(int afiliadaId, string email, string nome, bool colador, bool fiscal)
         {
             using var ctx = new Veiculando.Data.Contexts.VeiculandoDataContext();
-            await ctx.Database.ExecuteSqlCommandAsync(@"
+            await ctx.Database.ExecuteSqlCommandAsync(Seed.GarantirPerfilPadraoSql + @"
 INSERT Usuario (Nome, Email, Senha, StatusAprovacao, Acessos, DataUltimoLogin,
                 EmailConfirmado, DataCadastro, DataAtualizacao, StatusExibicao, IdPerfil)
 VALUES (@p0, @p1, 'not-a-login-password', 1, 0, GETUTCDATE(), 1, GETUTCDATE(), GETUTCDATE(), 1, 1);
