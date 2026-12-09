@@ -109,6 +109,8 @@ namespace Veiculando.WhiteLabel.Api.Controllers
                     v.Agencia.Cidade,
                     v.Agencia.Uf,
                     Email = v.Agencia.Email.Endereco,
+                    EmailComercial = v.EmailComercial ?? v.Agencia.Email.Endereco,
+                    v.EmailFinanceiro,
                     Telefone = v.Agencia.Telefone.Numero,
                     v.Status,
                     Campanhas = v.Agencia.Campanhas.Count(c => c.Pedidos.Any(
@@ -148,6 +150,10 @@ namespace Veiculando.WhiteLabel.Api.Controllers
                 agencia.Uf,
                 Telefone = agencia.Telefone?.Numero,
                 Email = agencia.Email?.Endereco,
+                // VEI-RD-184: por exibidora, no vínculo. Vínculo antigo sem e-mail
+                // comercial mostra o e-mail de contato da Agencia.
+                EmailComercial = vinculo.EmailComercial ?? agencia.Email?.Endereco,
+                vinculo.EmailFinanceiro,
                 agencia.Site,
                 agencia.InscricaoEstadual,
                 agencia.InscricaoMunicipal,
@@ -248,6 +254,10 @@ namespace Veiculando.WhiteLabel.Api.Controllers
             if (faltando.Count > 0)
                 return BadRequest(new { message = "Preencha: " + string.Join(", ", faltando) + "." });
 
+            var emailInvalido = EmailsInvalidos(request.Email, request.EmailFinanceiro);
+            if (emailInvalido != null)
+                return BadRequest(new { message = emailInvalido });
+
             var command = new AgenciaCadastroCommand
             {
                 Id = 0,
@@ -290,6 +300,14 @@ namespace Veiculando.WhiteLabel.Api.Controllers
                     detalhe = vinculo.Corpo
                 });
 
+            // VEI-RD-184: o e-mail de contato do cadastro vira o comercial desta exibidora.
+            var criado = await _tenant.AfiliadaAgencias.FirstOrDefaultAsync(v => v.IdAgencia == id.Value);
+            if (criado != null)
+            {
+                criado.DefinirEmails(request.Email, request.EmailFinanceiro);
+                await _db.SaveChangesAsync();
+            }
+
             return RepassarResposta(resposta);
         }
 
@@ -308,6 +326,10 @@ namespace Veiculando.WhiteLabel.Api.Controllers
             var agencia = await _tenant.Agencias.AsNoTracking().FirstOrDefaultAsync(a => a.Id == id);
             if (agencia == null)
                 return NotFound(new { message = "Agência não encontrada." });
+
+            var emailInvalido = EmailsInvalidos(request.EmailComercial, request.EmailFinanceiro);
+            if (emailInvalido != null)
+                return BadRequest(new { message = emailInvalido });
 
             var command = new AgenciaCadastroCommand
             {
@@ -329,6 +351,23 @@ namespace Veiculando.WhiteLabel.Api.Controllers
             };
 
             var resposta = await _coreCadastro.SalvarAgenciaAsync(command, WlUsuarioId);
+            if (!resposta.Sucesso)
+                return RepassarResposta(resposta);
+
+            // VEI-RD-184: os e-mails ficam no vínculo desta exibidora, não na Agencia
+            // (compartilhada). Campo nulo no payload mantém o valor; vazio apaga.
+            if (request.EmailComercial != null || request.EmailFinanceiro != null)
+            {
+                var vinculo = await _tenant.AfiliadaAgencias.FirstOrDefaultAsync(v => v.IdAgencia == id);
+                if (vinculo != null)
+                {
+                    vinculo.DefinirEmails(
+                        request.EmailComercial ?? vinculo.EmailComercial,
+                        request.EmailFinanceiro ?? vinculo.EmailFinanceiro);
+                    await _db.SaveChangesAsync();
+                }
+            }
+
             return RepassarResposta(resposta);
         }
 
@@ -408,6 +447,21 @@ namespace Veiculando.WhiteLabel.Api.Controllers
             return campos.Where(c => string.IsNullOrWhiteSpace(c.Valor)).Select(c => c.Rotulo).ToList();
         }
 
+        private static string EmailsInvalidos(string comercial, string financeiro)
+        {
+            if (!EmailValidoOuVazio(comercial))
+                return "E-mail comercial inválido.";
+            if (!EmailValidoOuVazio(financeiro))
+                return "E-mail financeiro inválido.";
+            if ((comercial?.Trim().Length ?? 0) > 150 || (financeiro?.Trim().Length ?? 0) > 150)
+                return "E-mail com mais de 150 caracteres.";
+            return null;
+        }
+
+        private static bool EmailValidoOuVazio(string email) =>
+            string.IsNullOrWhiteSpace(email)
+            || System.Text.RegularExpressions.Regex.IsMatch(email.Trim(), @"^[^@\s]+@[^@\s]+\.[^@\s]+$");
+
         private static string SomenteDigitos(string valor) =>
             valor == null ? null : new string(valor.Where(char.IsDigit).ToArray());
     }
@@ -427,6 +481,7 @@ namespace Veiculando.WhiteLabel.Api.Controllers
         public string Uf { get; set; }
         public string Telefone { get; set; }
         public string Email { get; set; }
+        public string EmailFinanceiro { get; set; }
         public string Site { get; set; }
         public string InscricaoEstadual { get; set; }
         public string InscricaoMunicipal { get; set; }
@@ -438,6 +493,8 @@ namespace Veiculando.WhiteLabel.Api.Controllers
     {
         public decimal BonificacaoVolume { get; set; }
         public string ObservacoesAfiliada { get; set; }
+        public string EmailComercial { get; set; }
+        public string EmailFinanceiro { get; set; }
     }
 
     public sealed class AgenciaStatusRequest
