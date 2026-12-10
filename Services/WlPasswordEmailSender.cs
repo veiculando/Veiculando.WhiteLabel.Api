@@ -124,7 +124,7 @@ namespace Veiculando.WhiteLabel.Api.Services
             var marca = string.IsNullOrWhiteSpace(nomeExibicaoMarca) ? "Veiculando" : nomeExibicaoMarca.Trim();
             var linkEscapado = WebUtility.HtmlEncode(linkReset);
 
-            var mensagem = MailHelper.CreateSingleEmail(
+            var mensagem = WlEmailSemRastreio.Aplicar(MailHelper.CreateSingleEmail(
                 from: new EmailAddress(_options.FromEmail, _options.FromName),
                 to: new EmailAddress(destinatarioEmail),
                 subject: $"Recuperação de senha — {marca}",
@@ -139,7 +139,7 @@ namespace Veiculando.WhiteLabel.Api.Services
                     "<p>Se foi você, clique no botão abaixo para criar uma nova senha. " +
                     "O link expira em <strong>2 horas</strong> e só pode ser usado uma vez.</p>" +
                     $"<p><a href=\"{linkEscapado}\" style=\"display:inline-block;padding:10px 20px;background:#1a1a1a;color:#fff;text-decoration:none;border-radius:4px;\">Redefinir senha</a></p>" +
-                    "<p>Se você não solicitou esta alteração, ignore este e-mail — sua senha continua a mesma.</p>");
+                    "<p>Se você não solicitou esta alteração, ignore este e-mail — sua senha continua a mesma.</p>"));
 
             var client = new SendGridClient(_options.SendGridApiKey);
 
@@ -180,7 +180,7 @@ namespace Veiculando.WhiteLabel.Api.Services
 
             var marca = string.IsNullOrWhiteSpace(nomeExibicaoMarca) ? "Veiculando" : nomeExibicaoMarca.Trim();
             var linkEscapado = WebUtility.HtmlEncode(linkPrimeiroAcesso);
-            var mensagem = MailHelper.CreateSingleEmail(
+            var mensagem = WlEmailSemRastreio.Aplicar(MailHelper.CreateSingleEmail(
                 from: new EmailAddress(_options.FromEmail, _options.FromName),
                 to: new EmailAddress(destinatarioEmail),
                 subject: $"Crie sua senha — {marca}",
@@ -192,7 +192,7 @@ namespace Veiculando.WhiteLabel.Api.Services
                     $"<p>Você foi convidado para acessar <strong>{WebUtility.HtmlEncode(marca)}</strong>.</p>" +
                     $"<p>Crie sua senha pelo botão abaixo. O convite expira em <strong>{_options.ConviteValidadeHoras} horas</strong> e só pode ser usado uma vez.</p>" +
                     $"<p><a href=\"{linkEscapado}\" style=\"display:inline-block;padding:10px 20px;background:#1a1a1a;color:#fff;text-decoration:none;border-radius:4px;\">Criar minha senha</a></p>" +
-                    "<p>Se você não esperava este convite, ignore este e-mail.</p>");
+                    "<p>Se você não esperava este convite, ignore este e-mail.</p>"));
 
             var client = new SendGridClient(_options.SendGridApiKey);
             Response resposta;
