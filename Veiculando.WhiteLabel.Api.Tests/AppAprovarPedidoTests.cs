@@ -147,6 +147,53 @@ public sealed class AppAprovarPedidoTests
             .Should().Be("aguardando_producao");
     }
 
+    /// <summary>
+    /// VEI-RD-190: depois de aprovar, o detalhe lista o PI do pedido e o App baixa o PDF pelo
+    /// BFF. PI que não é da campanha dá 404 sem chamar o FileServer.
+    /// </summary>
+    [Fact]
+    public async Task Pedido_aprovado_lista_o_PI_e_o_App_baixa_o_PDF()
+    {
+        const int tenant = 8984;
+        const string email = "rd190-ag-8984@exemplo.com";
+        var peca = await Seed.PecaAsync(await Seed.LocalAsync(tenant, $"AP{tenant}"), $"P-AP-{tenant}");
+        await Seed.ReservaAsync(tenant, $"AP-{tenant}", peca);
+        var cnpjAgencia = ProspeccaoCarteiraTests.Cnpj(tenant, 9);
+        var (agencia, responsavel) = await AgenciaAsync(tenant, cnpjAgencia, email);
+        var cliente = await ClienteAsync(tenant, "AP8984", "Loja Teste", ProspeccaoCarteiraTests.Cnpj(tenant, 1));
+        await ContratoAsync(agencia, cliente, DateTime.UtcNow.AddYears(1));
+        var campanha = await CampanhaAsync("AP8984C", agencia, responsavel, cliente, StatusCampanhaEnum.PedidoEmAberto, null);
+        var pedido = await PedidoAsync(campanha, "AP8984C-0001", StatusPedidoEnum.Confirmado, responsavel);
+        await ItemAsync(pedido, peca, StatusPedidoItemEnum.Reservado, 2_250m);
+        await GradeAsync(peca, pedido);
+
+        await Seed.AnuncianteAsync(tenant, email, cnpjAgencia);
+        await AprovarAsync(tenant, email, "ag", cnpjAgencia, agencia);
+        using var factory = new WlApiFactory(_db, tenant);
+        using var app = await LoginAsync(factory, email);
+
+        var antes = (await JsonAsync(app, "/api/wl/app/campaigns/AP8984C")).GetProperty("pedidos").EnumerateArray().Single();
+        antes.GetProperty("pedidosInsercao").GetArrayLength().Should().Be(0, "ainda não há PI");
+
+        var r = await app.PostAsync("/api/wl/app/campaigns/AP8984C/pedidos/AP8984C-0001/aprovar", null);
+        r.StatusCode.Should().Be(HttpStatusCode.OK, await r.Content.ReadAsStringAsync());
+
+        var linha = (await JsonAsync(app, "/api/wl/app/campaigns/AP8984C")).GetProperty("pedidos").EnumerateArray().Single();
+        var codigoPi = linha.GetProperty("pedidosInsercao").EnumerateArray().Single().GetString();
+        codigoPi.Should().StartWith("AP8984C-0001_PI-");
+
+        // Código inventado (não é desta campanha): 404 sem chegar ao FileServer.
+        var alheio = await app.GetAsync("/api/wl/app/campaigns/AP8984C/pis/OUTRO-0001_PI-XXX/pdf");
+        alheio.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await app.GetAsync($"/api/wl/app/campaigns/NAO8984/pis/{codigoPi}/pdf")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        factory.FileServer.Rotas.Should().BeEmpty();
+
+        var pdf = await app.GetAsync($"/api/wl/app/campaigns/AP8984C/pis/{codigoPi}/pdf");
+        pdf.StatusCode.Should().Be(HttpStatusCode.OK, await pdf.Content.ReadAsStringAsync());
+        pdf.Content.Headers.ContentType!.MediaType.Should().Be("application/pdf");
+        factory.FileServer.Rotas.Should().ContainSingle().Which.Should().Contain($"pedido-insercao/pi-exibidora/{codigoPi}");
+    }
+
     private static async Task<int> PedidoAsync(int campanha, string codigo, StatusPedidoEnum status, int responsavel)
     {
         using var ctx = new VeiculandoDataContext();

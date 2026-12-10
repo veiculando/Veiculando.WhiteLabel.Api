@@ -2,12 +2,14 @@ using System;
 using System.Data.Entity;
 using System.Data.Entity.Infrastructure;
 using System.Linq;
+using System.Net.Http;
 using System.Security.Claims;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.Extensions.Logging;
 using Veiculando.Data.Contexts;
 using Veiculando.Domain.Entities.Pedidos;
 using Veiculando.Domain.Enums;
@@ -39,10 +41,12 @@ public sealed class AppCampaignsController : ControllerBase
     private readonly AppCampanhasEscopo _escopo;
     private readonly ProducaoCampanhaApp _producao;
     private readonly ITenantQueries _tenant;
+    private readonly IWlPiPdfSource _piPdf;
+    private readonly ILogger<AppCampaignsController> _logger;
 
     public AppCampaignsController(VeiculandoDataContext db, AppCampanhasEscopo escopo, ProducaoCampanhaApp producao,
-        ITenantQueries tenant)
-        => (_db, _escopo, _producao, _tenant) = (db, escopo, producao, tenant);
+        ITenantQueries tenant, IWlPiPdfSource piPdf, ILogger<AppCampaignsController> logger)
+        => (_db, _escopo, _producao, _tenant, _piPdf, _logger) = (db, escopo, producao, tenant, piPdf, logger);
 
     /// <param name="clienteId">Cliente escolhido no gateway. Fora do conjunto da sessão → 404.</param>
     [HttpGet]
@@ -128,6 +132,12 @@ public sealed class AppCampaignsController : ControllerBase
         var itens = await _escopo.ItensDaExibidoraAsync(daCampanha, ct);
         var resumo = AppCampanhasEscopo.Resumir(itens);
         var criadaPelaSessao = await daCampanha.AnyAsync(escopo.CriadaPelaSessao, ct);
+        // VEI-RD-190: PIs desta exibidora por pedido, para o botão "Baixar PI".
+        var pisPorPedido = (await _tenant.PedidosInsercao
+                .Where(pi => pi.Pedido.IdCampanha == campanha.Id && pi.StatusExibicao == StatusExibicaoEnum.Ativo)
+                .Select(pi => new { pi.IdPedido, pi.Codigo })
+                .ToListAsync(ct))
+            .ToLookup(pi => pi.IdPedido, pi => pi.Codigo);
 
         return Ok(new
         {
@@ -170,7 +180,8 @@ public sealed class AppCampaignsController : ControllerBase
                         // VEI-SUP-60: a exibidora confirmou; falta a agência aprovar para nascer o PI.
                         podeAprovar = criadaPelaSessao && p.StatusPedido == StatusPedidoEnum.Confirmado,
                         pecas = doPedido.Count,
-                        valor = doPedido.Sum(i => i.ValorBruto)
+                        valor = doPedido.Sum(i => i.ValorBruto),
+                        pedidosInsercao = pisPorPedido[p.IdPedido].OrderBy(c => c).ToList()
                     };
                 }),
             // Abas Arte Final e Produção ficam para o VEI-RD-71f (decisão P5): arrays vazios.
@@ -205,6 +216,44 @@ public sealed class AppCampaignsController : ControllerBase
         if (erro != null) return erro;
         var linhas = await _producao.ListarAsync(campanha, filtro, ct);
         return File(ProducaoCampanhaApp.GerarPdf(code, nome, filtro, linhas), "application/pdf", $"Producao-{code}.pdf");
+    }
+
+    /// <summary>
+    /// VEI-RD-190: PDF do pedido de inserção da campanha, o mesmo que a exibidora baixa no painel.
+    /// </summary>
+    /// <remarks>
+    /// Campanha fora do escopo da sessão ou PI que não é desta campanha e desta exibidora → 404,
+    /// <b>antes</b> de chamar o FileServer, que entregaria o arquivo sem perguntar de quem é.
+    /// </remarks>
+    [HttpGet("{code}/pis/{pi}/pdf")]
+    public async Task<IActionResult> PiPdf(string code, string pi, CancellationToken ct)
+    {
+        if (!TryUser(out var userId)) return Unauthorized();
+        if (!CodigoValido(code) || string.IsNullOrWhiteSpace(pi) || pi.Length > 60)
+            return NotFound(new { message = NaoEncontrada });
+        var escopo = await _escopo.ResolverAsync(User, userId, MensagemSemKyc, ct);
+        if (escopo.StatusErro.HasValue) return Erro(escopo);
+
+        var idCampanha = await escopo.MinhasCampanhas.Where(c => c.Codigo == code).Select(c => (int?)c.Id).FirstOrDefaultAsync(ct);
+        if (idCampanha == null) return NotFound(new { message = NaoEncontrada });
+        var daCampanha = await _tenant.PedidosInsercao.AnyAsync(x =>
+            x.Codigo == pi && x.Pedido.IdCampanha == idCampanha.Value && x.StatusExibicao == StatusExibicaoEnum.Ativo, ct);
+        if (!daCampanha) return NotFound(new { message = "Pedido de inserção não encontrado." });
+
+        WlPiPdf? pdf;
+        try
+        {
+            pdf = await _piPdf.ObterAsync(pi, ct);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            _logger.LogError(ex, "Falha ao obter o PDF da PI {Codigo} na origem (App).", pi);
+            return StatusCode(502, new { message = "Não foi possível gerar o PDF deste pedido agora. Tente novamente." });
+        }
+        if (pdf == null) return NotFound(new { message = "PDF do pedido de inserção não encontrado." });
+
+        Response.Headers["X-Content-Type-Options"] = "nosniff";
+        return File(pdf.Conteudo, pdf.ContentType, pdf.NomeArquivo);
     }
 
     private async Task<(IActionResult Erro, IQueryable<Domain.Entities.Campanha> Campanha, string Nome)> CampanhaDaProducaoAsync(
