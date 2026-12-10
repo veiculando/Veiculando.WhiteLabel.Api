@@ -111,6 +111,42 @@ public sealed class AppAprovarPedidoTests
         (await ctx.PedidosInsercao.AnyAsync(x => x.IdPedido == pedido)).Should().BeFalse();
     }
 
+    /// <summary>
+    /// VEI-SUP-76: em produção a campanha "REDE CASA NOBRE" tinha o primeiro pedido cancelado e o
+    /// segundo aprovado com PI, e ficou em PedidoEmAberto ("rascunho" no App), porque o Core
+    /// exigia todos os pedidos aprovados, inclusive o cancelado.
+    /// </summary>
+    [Fact]
+    public async Task Pedido_cancelado_na_campanha_nao_impede_a_campanha_de_ficar_Autorizada()
+    {
+        const int tenant = 8983;
+        const string email = "sup76-ag-8983@exemplo.com";
+        var peca = await Seed.PecaAsync(await Seed.LocalAsync(tenant, $"AP{tenant}"), $"P-AP-{tenant}");
+        await Seed.ReservaAsync(tenant, $"AP-{tenant}", peca);
+        var cnpjAgencia = ProspeccaoCarteiraTests.Cnpj(tenant, 9);
+        var (agencia, responsavel) = await AgenciaAsync(tenant, cnpjAgencia, email);
+        var cliente = await ClienteAsync(tenant, "AP8983", "Rede Teste", ProspeccaoCarteiraTests.Cnpj(tenant, 1));
+        await ContratoAsync(agencia, cliente, DateTime.UtcNow.AddYears(1));
+        var campanha = await CampanhaAsync("AP8983C", agencia, responsavel, cliente, StatusCampanhaEnum.PedidoEmAberto, null);
+        await PedidoAsync(campanha, "AP8983C-0001", StatusPedidoEnum.Cancelado, responsavel);
+        var pedido = await PedidoAsync(campanha, "AP8983C-0002", StatusPedidoEnum.Confirmado, responsavel);
+        await ItemAsync(pedido, peca, StatusPedidoItemEnum.Reservado, 2_250m);
+        await GradeAsync(peca, pedido);
+
+        await Seed.AnuncianteAsync(tenant, email, cnpjAgencia);
+        await AprovarAsync(tenant, email, "ag", cnpjAgencia, agencia);
+        using var factory = new WlApiFactory(_db, tenant);
+        using var app = await LoginAsync(factory, email);
+
+        var r = await app.PostAsync("/api/wl/app/campaigns/AP8983C/pedidos/AP8983C-0002/aprovar", null);
+        r.StatusCode.Should().Be(HttpStatusCode.OK, await r.Content.ReadAsStringAsync());
+
+        using var ctx = new VeiculandoDataContext();
+        (await ctx.Campanhas.SingleAsync(c => c.Id == campanha)).Status.Should().Be(StatusCampanhaEnum.Autorizada);
+        (await JsonAsync(app, "/api/wl/app/campaigns/AP8983C")).GetProperty("status").GetString()
+            .Should().Be("aguardando_producao");
+    }
+
     private static async Task<int> PedidoAsync(int campanha, string codigo, StatusPedidoEnum status, int responsavel)
     {
         using var ctx = new VeiculandoDataContext();
