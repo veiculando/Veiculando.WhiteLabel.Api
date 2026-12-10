@@ -30,7 +30,7 @@ public class CampoOrdensTests
         await Seed.ReservaAsync(Afiliada, "RC" + sufixo, peca);
         using var ctx = new VeiculandoDataContext();
         var email = $"campo-{sufixo}@exemplo.com";
-        await ctx.Database.ExecuteSqlCommandAsync(@"
+        await ctx.Database.ExecuteSqlCommandAsync(Seed.GarantirPerfilPadraoSql + @"
 INSERT Usuario (Nome, Email, Senha, StatusAprovacao, Acessos, DataUltimoLogin,
  EmailConfirmado, DataCadastro, DataAtualizacao, StatusExibicao, IdPerfil)
 VALUES ('Campo', @p0, @p1, 1, 0, GETUTCDATE(), 1, GETUTCDATE(), GETUTCDATE(), 1, 1);
@@ -283,6 +283,60 @@ INSERT Usuario_Operador (Id, IdAfiliada, Colador, Fiscal) VALUES (SCOPE_IDENTITY
         client.DefaultRequestHeaders.Authorization = null;
         (await client.GetAsync($"/api/wl/campo/imagens/checking/{fotoId}")).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
         factory.FileServer.Rotas.Count.Should().Be(antes);
+    }
+
+    // VEI-SUP-74: o PI cobre varios periodos e o item de checking guarda o de inicio.
+    // A foto tirada numa OS deste periodo nao pode virar "Anterior" de outra OS do mesmo periodo.
+    [Fact]
+    public async Task Foto_de_campo_vale_pelo_periodo_da_os_e_nao_vira_anterior_no_mesmo_periodo()
+    {
+        var (factory, client, op, pecaId) = await Preparar("sup74");
+        using var f = factory; using var c = client;
+        var ordemA = await Criar(op, pecaId);
+        var ordemB = await Criar(op, pecaId);
+        const int inicioPi = 19874;
+        await Seed.PeriodoAsync(inicioPi, "CAMPO-SUP74");
+        var piId = await Seed.InsercaoAsync(Afiliada, "CS74", pecaId);
+        int fotoId;
+        using (var ctx = new VeiculandoDataContext())
+        {
+            var atual = await ctx.Periodos.FindAsync(1);
+            await ctx.Database.ExecuteSqlCommandAsync("UPDATE Periodo SET DataInicio=@p0, DataFim=@p1, Periodicidade=(SELECT Periodicidade FROM Periodo WHERE Id=1) WHERE Id=@p2",
+                atual.DataInicio.AddDays(-90), atual.DataInicio.AddDays(-76), inicioPi);
+            await ctx.Database.ExecuteSqlCommandAsync(@"UPDATE PedidoItem SET IdPeriodo=@p0
+                WHERE Id IN (SELECT IdPedidoItem FROM PedidoInsercaoItem WHERE IdPedidoInsercao=@p1)", inicioPi, piId);
+            var user = await ctx.Usuarios.FindAsync(1);
+            var pi = await ctx.PedidosInsercao.Include(x => x.Pedido)
+                .Include(x => x.Itens.Select(i => i.PedidoItem.Peca.Local)).SingleAsync(x => x.Id == piId);
+            var checking = new Veiculando.Domain.Entities.Checking(pi, user);
+            var item = new Veiculando.Domain.Entities.CheckingItem(checking, pi.Itens.Single(), user);
+            ctx.Checkings.Add(checking);
+            var foto = new Veiculando.Domain.Entities.CheckingFoto(item, "https://file.invalido/conteudo/checking/sup74.jpg",
+                DateTime.UtcNow, 100, new Veiculando.Domain.ValueObjects.Geolocalizacao(-23.55, -46.63),
+                new System.Collections.Generic.Dictionary<string, string> { ["Modelo"] = "Aparelho de teste" }, "", user);
+            ctx.CheckingFotos.Add(foto);
+            await ctx.SaveChangesAsync();
+            fotoId = foto.Id;
+            await ctx.Database.ExecuteSqlCommandAsync("UPDATE CheckingFoto SET IdOrdemServicoCampo=@p0 WHERE Id=@p1", ordemB, fotoId);
+            foreach (var id in new[] { ordemA, ordemB })
+                (await ctx.OrdensServico.Include(x => x.Pecas).SingleAsync(x => x.Id == id))
+                    .Iniciar(op, -23.55, -46.63, DateTimeOffset.UtcNow).Should().BeNull();
+            await ctx.SaveChangesAsync();
+        }
+
+        async Task<JsonElement> Peca(int ordem) =>
+            (await client.GetFromJsonAsync<JsonElement>($"/api/wl/campo/ordens/{ordem}"))
+                .GetProperty("locais")[0].GetProperty("pecas")[0];
+
+        // Mesmo periodo: na OS vizinha nao e "Anterior"; na propria OS continua como "Sua foto".
+        (await Peca(ordemA)).GetProperty("fotoAnteriorUrl").ValueKind.Should().Be(JsonValueKind.Null);
+        (await Peca(ordemB)).GetProperty("fotoAnteriorUrl").ValueKind.Should().Be(JsonValueKind.Null);
+        (await Peca(ordemB)).GetProperty("fotoCampoUrl").GetString().Should().Be($"/api/wl/campo/imagens/checking/{fotoId}");
+
+        // Foto sem OS (checking antigo) segue pelo periodo do PI e aparece como "Anterior".
+        using (var ctx = new VeiculandoDataContext())
+            await ctx.Database.ExecuteSqlCommandAsync("UPDATE CheckingFoto SET IdOrdemServicoCampo=NULL WHERE Id=@p0", fotoId);
+        (await Peca(ordemA)).GetProperty("fotoAnteriorUrl").GetString().Should().Be($"/api/wl/campo/imagens/checking/{fotoId}");
     }
 
     [Fact]

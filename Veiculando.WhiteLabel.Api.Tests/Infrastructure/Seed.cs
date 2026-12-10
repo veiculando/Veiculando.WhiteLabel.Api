@@ -22,6 +22,36 @@ namespace Veiculando.WhiteLabel.Api.Tests.Infrastructure
         /// <summary>Senha usada por todos os operadores de teste.</summary>
         public const string SenhaPadrao = "SenhaDeTeste123";
 
+        // PerfilUsuario 1, que todo Usuario de teste usa em IdPerfil. Sem isto, uma
+        // classe rodada sozinha (ou antes das que criam o perfil) falha na FK Usuario_Perfil.
+        // Periodo 1, usado pela reserva e pelas ordens de servico de teste.
+        public const string GarantirPeriodoPadraoSql = @"
+IF NOT EXISTS (SELECT 1 FROM Periodo WHERE Id = 1)
+BEGIN
+    SET IDENTITY_INSERT Periodo ON;
+    INSERT INTO Periodo (Id, Codigo, Periodicidade, DataInicio, DataFim, StatusExibicao)
+    -- VEI-RD-185: começa 2 dias antes, para a foto de campo com horas de fila caber no período.
+    VALUES (1, 'P1', 0, DATEADD(day, -2, GETDATE()), DATEADD(day, 14, GETDATE()), 1);
+    SET IDENTITY_INSERT Periodo OFF;
+END
+";
+
+        public static async Task PeriodoPadraoAsync()
+        {
+            using var ctx = new VeiculandoDataContext();
+            await ctx.Database.ExecuteSqlCommandAsync(GarantirPeriodoPadraoSql);
+        }
+
+        public const string GarantirPerfilPadraoSql = @"
+IF NOT EXISTS (SELECT 1 FROM PerfilUsuario WHERE Id = 1)
+BEGIN
+    SET IDENTITY_INSERT PerfilUsuario ON;
+    INSERT INTO PerfilUsuario (Id, Nome, Codigo, DataCadastro, DataAtualizacao, StatusExibicao)
+    VALUES (1, 'Anunciante', 'ANUN', GETDATE(), GETDATE(), 1);
+    SET IDENTITY_INSERT PerfilUsuario OFF;
+END
+";
+
         public static async Task DominioAsync(int afiliadaId, string host, bool ativo)
         {
             await AfiliadaAsync(afiliadaId);
@@ -302,14 +332,7 @@ BEGIN
     SET IDENTITY_INSERT Campanha OFF;
 END
 
-IF NOT EXISTS (SELECT 1 FROM Periodo WHERE Id = 1)
-BEGIN
-    SET IDENTITY_INSERT Periodo ON;
-    INSERT INTO Periodo (Id, Codigo, Periodicidade, DataInicio, DataFim, StatusExibicao)
-    -- VEI-RD-185: começa 2 dias antes, para a foto de campo com horas de fila caber no período.
-    VALUES (1, 'P1', 0, DATEADD(day, -2, GETDATE()), DATEADD(day, 14, GETDATE()), 1);
-    SET IDENTITY_INSERT Periodo OFF;
-END");
+" + GarantirPeriodoPadraoSql);
 
             // Pedido
             await ctx.Database.ExecuteSqlCommandAsync($@"

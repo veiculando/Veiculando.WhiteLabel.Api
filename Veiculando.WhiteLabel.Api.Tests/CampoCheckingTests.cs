@@ -43,7 +43,7 @@ public class CampoCheckingTests
     {
         using var ctx = new VeiculandoDataContext();
         var email = $"checking-{sufixo}@exemplo.com";
-        await ctx.Database.ExecuteSqlCommandAsync(@"
+        await ctx.Database.ExecuteSqlCommandAsync(Seed.GarantirPerfilPadraoSql + @"
 INSERT Usuario (Nome, Email, Senha, StatusAprovacao, Acessos, DataUltimoLogin,
  EmailConfirmado, DataCadastro, DataAtualizacao, StatusExibicao, IdPerfil)
 VALUES ('Campo', @p0, @p1, 1, 0, GETUTCDATE(), 1, GETUTCDATE(), GETUTCDATE(), 1, 1);
@@ -62,6 +62,7 @@ INSERT Usuario_Operador (Id, IdAfiliada, Colador, Fiscal) VALUES (SCOPE_IDENTITY
     private static async Task<int> Ordem(HttpClient client, int operador, int pecaId, bool colar = true, DateTimeOffset? hora = null)
     {
         await Seed.AfiliadaAsync(Afiliada);
+        await Seed.PeriodoPadraoAsync();
         int id;
         using (var ctx = new VeiculandoDataContext())
         {
@@ -455,6 +456,7 @@ INSERT Usuario_Operador (Id, IdAfiliada, Colador, Fiscal) VALUES (SCOPE_IDENTITY
         var (op2, client2) = await Operador(factory, sufixo + "2");
         var outra = await Seed.PecaAsync(await Seed.LocalAsync(Afiliada, "LD" + sufixo), "PD" + sufixo);
         await Seed.AfiliadaAsync(Afiliada);
+        await Seed.PeriodoPadraoAsync();
         int id;
         using (var ctx = new VeiculandoDataContext())
         {

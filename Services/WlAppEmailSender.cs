@@ -31,8 +31,8 @@ public sealed class SendGridWlAppEmailSender : IWlAppEmailSender
     {
         if (string.IsNullOrWhiteSpace(_options.SendGridApiKey) || string.IsNullOrWhiteSpace(_options.FromEmail))
             throw new WlPasswordEmailException("Remetente de e-mail do App não configurado.");
-        var message = MailHelper.CreateSingleEmail(new EmailAddress(_options.FromEmail, _options.FromName),
-            new EmailAddress(email), assunto, texto, $"<p>{WebUtility.HtmlEncode(texto)}</p>");
+        var message = WlEmailSemRastreio.Aplicar(MailHelper.CreateSingleEmail(new EmailAddress(_options.FromEmail, _options.FromName),
+            new EmailAddress(email), assunto, texto, $"<p>{WebUtility.HtmlEncode(texto)}</p>"));
         var result = await new SendGridClient(_options.SendGridApiKey).SendEmailAsync(message, ct);
         if (!result.IsSuccessStatusCode) throw new WlPasswordEmailException("Provedor recusou o envio do e-mail do App.");
     }

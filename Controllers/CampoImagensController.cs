@@ -48,13 +48,19 @@ public sealed class CampoImagensController : CampoControllerBase
     public async Task<IActionResult> Checking(int id, CancellationToken ct)
     {
         var ordens = Iniciadas();
+        var ordensDb = _db.OrdensServico;
         var foto = await _db.CheckingFotos.AsNoTracking()
             .Where(f => f.Id == id
                 && f.CheckingItem.Peca.Local.IdAfiliada == AfiliadaId
                 && f.CheckingItem.Checking.PedidoInsercao.IdAfiliada == AfiliadaId
                 && (f.StatusExibicao == StatusExibicaoEnum.Ativo || f.StatusExibicao == StatusExibicaoEnum.AprovacaoPendente)
                 && ordens.Any(o => o.Pecas.Any(p => p.IdPeca == f.CheckingItem.IdPeca)
-                    && (f.CheckingItem.PedidoInsercaoItem.PedidoItem.Periodo.DataInicio < o.Periodo.DataInicio
+                    // VEI-SUP-74: foto de OS de campo vale pelo periodo da OS, nao pelo inicio do PI.
+                    // Coluna contra coluna, sem CASE: misturar os ramos converte para datetime2
+                    // e muda os milissegundos do mesmo periodo.
+                    && ((f.IdOrdemServicoCampo == null
+                            && f.CheckingItem.PedidoInsercaoItem.PedidoItem.Periodo.DataInicio < o.Periodo.DataInicio)
+                        || ordensDb.Any(x => x.Id == f.IdOrdemServicoCampo && x.Periodo.DataInicio < o.Periodo.DataInicio)
                         // VEI-SUP-71: a foto tirada nesta propria ordem.
                         || f.IdOrdemServicoCampo == o.Id)))
             .Select(f => f.UrlArquivo).FirstOrDefaultAsync(ct);
