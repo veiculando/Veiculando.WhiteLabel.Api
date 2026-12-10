@@ -215,6 +215,12 @@ public sealed class CampoOrdensController : CampoControllerBase
                 .OrderByDescending(a => a.DataCadastro).ThenByDescending(a => a.Id).ToListAsync(ct))
             .Where(a => CampoImagemCaminho.Arte(a.ArquivoAlta.Nome) != null).ToList();
         var limite = iniciadas.Count == 0 ? DateTime.MinValue : iniciadas.Max(o => o.Periodo.DataInicio);
+        // VEI-SUP-74: o item de checking guarda o periodo de INICIO do PI, que pode cobrir
+        // varios periodos. A foto tirada numa OS de campo vale pelo periodo da OS; sem isso,
+        // a foto desta quinzena parecia de agosto e aparecia como "Anterior" na OS vizinha.
+        // O filtro pelo periodo do PI continua valido como pre-filtro: ele nunca e maior
+        // que o periodo da OS em que a foto foi tirada.
+        var ordensDb = _db.OrdensServico;
         var fotos = pecas.Length == 0 ? new List<FotoAnterior>() : (await _db.CheckingFotos.AsNoTracking()
             .Where(f => pecas.Contains(f.CheckingItem.IdPeca)
                 && f.CheckingItem.Peca.Local.IdAfiliada == AfiliadaId
@@ -223,8 +229,18 @@ public sealed class CampoOrdensController : CampoControllerBase
                 && f.UrlArquivo != null && f.UrlArquivo != ""
                 && (f.StatusExibicao == StatusExibicaoEnum.Ativo || f.StatusExibicao == StatusExibicaoEnum.AprovacaoPendente))
             .Select(f => new FotoAnterior { Id = f.Id, IdPeca = f.CheckingItem.IdPeca, DataCadastro = f.DataCadastro,
-                UrlArquivo = f.UrlArquivo, Periodo = f.CheckingItem.PedidoInsercaoItem.PedidoItem.Periodo.DataInicio })
+                UrlArquivo = f.UrlArquivo, Periodo = f.CheckingItem.PedidoInsercaoItem.PedidoItem.Periodo.DataInicio,
+                IdPeriodoOrdem = ordensDb.Where(o => o.Id == f.IdOrdemServicoCampo)
+                    .Select(o => (int?)o.IdPeriodo).FirstOrDefault() })
             .ToListAsync(ct)).Where(f => CampoImagemCaminho.Checking(f.UrlArquivo) != null).ToList();
+        // A data vem do Periodo lido como coluna, igual a ordem.Periodo: projetar o DataInicio
+        // como DateTime? na subconsulta passa por datetime2 e muda os milissegundos
+        // (.4266667 contra .427), e o mesmo periodo parecia anterior a ele mesmo.
+        var idsPeriodoOrdem = fotos.Where(f => f.IdPeriodoOrdem != null).Select(f => f.IdPeriodoOrdem.Value).Distinct().ToArray();
+        var inicioPeriodo = idsPeriodoOrdem.Length == 0 ? new Dictionary<int, DateTime>() : await _db.Periodos.AsNoTracking()
+            .Where(p => idsPeriodoOrdem.Contains(p.Id)).ToDictionaryAsync(p => p.Id, p => p.DataInicio, ct);
+        foreach (var f in fotos)
+            if (f.IdPeriodoOrdem != null && inicioPeriodo.TryGetValue(f.IdPeriodoOrdem.Value, out var inicio)) f.Periodo = inicio;
         // VEI-SUP-71: a foto tirada na propria ordem, para o colador ver o que enviou.
         var idsOrdens = iniciadas.Select(o => o.Id).ToArray();
         var fotosCampo = idsOrdens.Length == 0 ? new Dictionary<(int, int), int>() : (await _db.CheckingFotos.AsNoTracking()
@@ -274,6 +290,7 @@ public sealed class CampoOrdensController : CampoControllerBase
         public DateTime DataCadastro { get; set; }
         public string UrlArquivo { get; set; }
         public DateTime Periodo { get; set; }
+        public int? IdPeriodoOrdem { get; set; }
     }
 
     [HttpPost("{id:int}/iniciar")]
