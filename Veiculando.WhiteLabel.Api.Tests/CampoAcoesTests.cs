@@ -35,7 +35,7 @@ public class CampoAcoesTests
         await Seed.ReservaAsync(Afiliada, "RA" + sufixo, peca);
         using var ctx = new VeiculandoDataContext();
         var email = $"acao-{sufixo}@exemplo.com";
-        await ctx.Database.ExecuteSqlCommandAsync(@"
+        await ctx.Database.ExecuteSqlCommandAsync(Seed.GarantirPerfilPadraoSql + @"
 INSERT Usuario (Nome, Email, Senha, StatusAprovacao, Acessos, DataUltimoLogin,
  EmailConfirmado, DataCadastro, DataAtualizacao, StatusExibicao, IdPerfil)
 VALUES ('Campo', @p0, @p1, 1, 0, GETUTCDATE(), 1, GETUTCDATE(), GETUTCDATE(), 1, 1);
