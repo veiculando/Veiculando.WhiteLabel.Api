@@ -28,6 +28,22 @@ namespace Veiculando.WhiteLabel.Api.Middleware
         public string SeoTitle { get; set; }
         public string SeoDescription { get; set; }
 
+        /// <summary>
+        /// WhatsApp de suporte da exibidora, só dígitos com DDI 55 (ex.: 5511944774353), ou null.
+        /// Vem do celular cadastrado na afiliada (VEI-SUP-82). É contato público, como o rodapé.
+        /// </summary>
+        public string Whatsapp { get; set; }
+
+        /// <summary>Normaliza o celular da afiliada para o formato do wa.me; null se não for celular BR válido.</summary>
+        public static string NormalizarWhatsapp(string celular)
+        {
+            if (string.IsNullOrWhiteSpace(celular)) return null;
+            var digitos = new string(celular.Where(char.IsDigit).ToArray());
+            if (digitos.StartsWith("55") && digitos.Length is 12 or 13) digitos = digitos.Substring(2);
+            if (digitos.StartsWith("0")) digitos = digitos.TrimStart('0');
+            return digitos.Length is 10 or 11 ? "55" + digitos : null;
+        }
+
         /// <summary>Módulo CMS ligado para esta afiliada (VEI-RD-19b). O front só mostra o grupo Marketing com true.</summary>
         public bool CmsHabilitado { get; set; }
 
@@ -119,7 +135,15 @@ namespace Veiculando.WhiteLabel.Api.Middleware
                 })
                 .SingleOrDefaultAsync();
 
-            if (branding != null) _cache.Set(key, branding, CacheDuration);
+            if (branding != null)
+            {
+                var celular = await _db.Afiliadas.AsNoTracking()
+                    .Where(a => a.Id == afiliadaId)
+                    .Select(a => a.Celular.Numero)
+                    .SingleOrDefaultAsync();
+                branding.Whatsapp = WlBrandingPublico.NormalizarWhatsapp(celular);
+                _cache.Set(key, branding, CacheDuration);
+            }
             return branding;
         }
 
