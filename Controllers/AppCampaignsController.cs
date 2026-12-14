@@ -162,6 +162,8 @@ public sealed class AppCampaignsController : ControllerBase
             podeVerRelatorio = false,
             // Rascunho criado pela própria sessão; pj não edita campanha que uma agência criou (PO, 09/11).
             podeEditar = criadaPelaSessao && AppCampanhasEscopo.Rascunho.Contains(campanha.Status),
+            // VEI-RD-192: repetir um pedido em outros períodos, com os mesmos pontos.
+            podeRepetirPedido = criadaPelaSessao && !RepeticaoPedido.StatusSemRepeticao.Contains(campanha.Status),
             pedidos = itens
                 .GroupBy(i => i.IdPedido)
                 .Select(g => g.First())

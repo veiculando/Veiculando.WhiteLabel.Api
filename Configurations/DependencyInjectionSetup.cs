@@ -110,6 +110,7 @@ namespace Veiculando.WhiteLabel.Api.Configurations
             services.AddScoped<Services.CarteiraProspeccao>();
             services.AddScoped<Services.CheckoutPedidos>();
             services.AddScoped<Services.AppCampanhasEscopo>();
+            services.AddScoped<Services.RepeticaoPedido>();
             services.AddScoped<Services.ProducaoCampanhaApp>();
 
             // Segunda camada de limite do esqueci-senha, por hash do e-mail e
