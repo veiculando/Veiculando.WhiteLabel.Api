@@ -62,6 +62,39 @@ public sealed class AppRegistrationTests
     }
 
     [Fact]
+    public async Task Cadastro_refeito_sem_confirmar_envia_codigo_novo_e_mantem_a_senha_original()
+    {
+        const string email = "cadastro-9485@exemplo.com";
+        using var factory = new WlApiFactory(_db, 9485);
+        using var client = factory.ClienteAnonimo();
+        var first = await client.PostAsJsonAsync("/api/wl/app/auth/register", Registration(email));
+        await EnvelhecerEnvioAsync(email);
+
+        var repeated = await client.PostAsJsonAsync("/api/wl/app/auth/register", Registration(email) with { Password = "OutraSenha999" });
+
+        repeated.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await repeated.Content.ReadAsStringAsync()).Should().Be(await first.Content.ReadAsStringAsync());
+        factory.EmailSender.Codigos.Should().HaveCount(2);
+        var code = factory.EmailSender.Codigos.Last().Codigo;
+        (await client.PostAsJsonAsync("/api/wl/app/auth/confirm-email", new { email, code })).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await client.PostAsJsonAsync("/api/wl/app/auth/login", new { email, password = "OutraSenha999" })).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        (await client.PostAsJsonAsync("/api/wl/app/auth/login", new { email, password = "SenhaSegura850" })).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        // Já confirmado: refazer o cadastro não envia mais nada.
+        await EnvelhecerEnvioAsync(email);
+        (await client.PostAsJsonAsync("/api/wl/app/auth/register", Registration(email))).StatusCode.Should().Be(HttpStatusCode.OK);
+        factory.EmailSender.Codigos.Should().HaveCount(2);
+    }
+
+    private static async Task EnvelhecerEnvioAsync(string email)
+    {
+        using var db = new VeiculandoDataContext();
+        (await db.Database.ExecuteSqlCommandAsync(
+            "UPDATE i SET CodigoEnviadoEm = DATEADD(minute, -2, GETUTCDATE()) FROM WL_AppIdentidade i JOIN WL_Usuario u ON u.Id = i.Id WHERE u.Email = @p0", email))
+            .Should().Be(1);
+    }
+
+    [Fact]
     public async Task Codigo_de_outro_tenant_nao_confirma_a_identidade()
     {
         const string email = "cadastro-852@exemplo.com";

@@ -55,7 +55,13 @@ public sealed partial class AppAuthController
             return BadRequest(new { message = "Esta marca exige um e-mail corporativo." });
         if (!_attemptGuard.PermitirTentativa(_tenant.AfiliadaId, "register|" + email)) return Ok(RegistrationResponse);
         // O índice único é a última barreira contra dois cadastros simultâneos.
-        if (await _tenant.Usuarios.AnyAsync(u => u.Email.Endereco == email, ct)) return Ok(RegistrationResponse);
+        if (await _tenant.Usuarios.AnyAsync(u => u.Email.Endereco == email, ct))
+        {
+            // VEI-SUP-85: quem não confirmou o e-mail e refaz o cadastro recebe um código novo.
+            // Nome, telefone e senha do primeiro cadastro não mudam, e a resposta continua a mesma.
+            await ReenviarCodigoSePendenteAsync(email, ct);
+            return Ok(RegistrationResponse);
+        }
         var user = new WlUsuarioAnunciante(email, BC.HashPassword(request.Password), _tenant.AfiliadaId);
         var identity = new WlAppIdentidade(user, request.Name.Trim(), phone, TermsVersion, PrivacyVersion);
         var code = identity.GerarCodigo();
@@ -91,6 +97,12 @@ public sealed partial class AppAuthController
     {
         var email = request.Email.Trim().ToLowerInvariant();
         if (!_attemptGuard.PermitirTentativa(_tenant.AfiliadaId, "resend|" + email)) return Ok(RegistrationResponse);
+        await ReenviarCodigoSePendenteAsync(email, ct);
+        return Ok(RegistrationResponse);
+    }
+
+    private async Task ReenviarCodigoSePendenteAsync(string email, CancellationToken ct)
+    {
         var identity = await _db.WlAppIdentidades.Include(i => i.Usuario).SingleOrDefaultAsync(i => i.Usuario.AfiliadaId == _tenant.AfiliadaId &&
             i.Usuario.Email.Endereco == email && i.Usuario.StatusExibicao == StatusExibicaoEnum.Ativo, ct);
         if (identity?.PodeReenviar == true)
@@ -99,7 +111,6 @@ public sealed partial class AppAuthController
             try { await _db.SaveChangesAsync(ct); await EnviarCodigoAsync(identity, code, ct); }
             catch (DbUpdateConcurrencyException) { }
         }
-        return Ok(RegistrationResponse);
     }
 
     private async Task<bool> EnviarCodigoAsync(WlAppIdentidade identity, string code, CancellationToken ct)
