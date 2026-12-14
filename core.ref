@@ -240,4 +240,7 @@
 # VEI-RD-184: dddae36e25 e o commit de MERGE da PR Core #403 em sprint-16.0 (e-mails
 # do vinculo AfiliadaAgencia, migration AddEmailsAfiliadaAgencia). Contem 34a1212f.
 # SHA de `gh pr view 403 --json mergeCommit`.
-dddae36e255da741346cb06c33dda2a9e9785b19
+# VEI-SUP-78: PIN TEMPORARIO no commit da branch fix/main/vei-sup-78-cliente-pf do Core
+# (Cnpj.DeAnunciante, Cliente PF, WlCarteiraCliente.DocumentosCompletosPara). RE-PIN
+# OBRIGATORIO no merge commit do PR do Core antes do merge deste PR.
+0f63ceb8e39fcf946742abc45a6daad748390de5
