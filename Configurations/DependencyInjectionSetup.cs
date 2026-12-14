@@ -108,6 +108,7 @@ namespace Veiculando.WhiteLabel.Api.Configurations
             services.AddScoped<Services.VendaDiretaProvisionamento>();
             services.AddScoped<Services.AnuncianteDaCasaProvisionamento>();
             services.AddScoped<Services.CarteiraProspeccao>();
+            services.AddScoped<Services.CheckoutPedidos>();
             services.AddScoped<Services.AppCampanhasEscopo>();
             services.AddScoped<Services.ProducaoCampanhaApp>();
 
