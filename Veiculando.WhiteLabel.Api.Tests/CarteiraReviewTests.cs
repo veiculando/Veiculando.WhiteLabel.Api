@@ -31,7 +31,7 @@ namespace Veiculando.WhiteLabel.Api.Tests
 
         private sealed record Resgatada(Guid QuoteId);
 
-        private static async Task<HttpClient> GestorAsync(WlApiFactory factory, int tenant)
+        internal static async Task<HttpClient> GestorAsync(WlApiFactory factory, int tenant)
         {
             var email = $"gestor{Guid.NewGuid():N}"[..20] + "@exemplo.com";
             await Seed.OperadorAsync(tenant, email,

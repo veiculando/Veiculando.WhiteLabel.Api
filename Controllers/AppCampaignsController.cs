@@ -181,7 +181,17 @@ public sealed class AppCampaignsController : ControllerBase
                         podeAprovar = criadaPelaSessao && p.StatusPedido == StatusPedidoEnum.Confirmado,
                         pecas = doPedido.Count,
                         valor = doPedido.Sum(i => i.ValorBruto),
-                        pedidosInsercao = pisPorPedido[p.IdPedido].OrderBy(c => c).ToList()
+                        pedidosInsercao = pisPorPedido[p.IdPedido].OrderBy(c => c).ToList(),
+                        // VEI-SUP-79: quais pontos foram reservados, não só quantos.
+                        itens = doPedido.OrderBy(i => i.Endereco).ThenBy(i => i.CodigoPeca).Select(i => new
+                        {
+                            codigo = i.CodigoPeca,
+                            suporte = i.Suporte,
+                            endereco = i.Endereco,
+                            bairro = string.IsNullOrWhiteSpace(i.Bairro) ? null : i.Bairro.Trim(),
+                            referencia = string.IsNullOrWhiteSpace(i.Referencia) ? null : i.Referencia.Trim(),
+                            valor = i.ValorBruto
+                        }).ToList()
                     };
                 }),
             // Abas Arte Final e Produção ficam para o VEI-RD-71f (decisão P5): arrays vazios.

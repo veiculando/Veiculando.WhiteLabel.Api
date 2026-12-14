@@ -73,6 +73,18 @@ public sealed class ItemCampanhaApp
     public DateTime FimPeriodo { get; set; }
     public StatusPedidoItemEnum Status { get; set; }
     public decimal ValorBruto { get; set; }
+    public string CodigoPeca { get; set; }
+    public string Suporte { get; set; }
+    public string Logradouro { get; set; }
+    public string Numero { get; set; }
+    public string Bairro { get; set; }
+    public string Referencia { get; set; }
+
+    /// <summary>"Logradouro, Número"; null quando o local não tem logradouro.</summary>
+    public string Endereco =>
+        string.IsNullOrWhiteSpace(Logradouro) ? null
+        : string.IsNullOrWhiteSpace(Numero) ? Logradouro.Trim()
+        : $"{Logradouro.Trim()}, {Numero.Trim()}";
 }
 
 /// <summary>Valores e contagens de uma campanha, só com itens desta exibidora.</summary>
@@ -170,7 +182,13 @@ public sealed class AppCampanhasEscopo
                 InicioPeriodo = i.Pedido.Periodo.DataInicio,
                 FimPeriodo = i.Pedido.Periodo.DataFim,
                 Status = i.Status,
-                ValorBruto = i.ValorBruto
+                ValorBruto = i.ValorBruto,
+                CodigoPeca = i.Peca.Codigo,
+                Suporte = i.Peca.Suporte.Nome,
+                Logradouro = i.Peca.Local.Endereco.Logradouro,
+                Numero = i.Peca.Local.Endereco.Numero,
+                Bairro = i.Peca.Local.Endereco.Bairro,
+                Referencia = i.Peca.Local.Endereco.Referencia
             })
             .ToListAsync(ct);
     }

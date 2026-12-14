@@ -194,6 +194,60 @@ public sealed class AppAprovarPedidoTests
         factory.FileServer.Rotas.Should().ContainSingle().Which.Should().Contain($"pedido-insercao/pi-exibidora/{codigoPi}");
     }
 
+    /// <summary>
+    /// VEI-SUP-79: o detalhe só dizia quantas peças o pedido tem; o cliente da Aurum não via
+    /// quais endereços reservou. Cada pedido lista os pontos dele, sem os itens deletados.
+    /// </summary>
+    [Fact]
+    public async Task Detalhe_lista_os_enderecos_reservados_de_cada_pedido()
+    {
+        const int tenant = 9379;
+        const string email = "sup79-ag-9379@exemplo.com";
+        var l1 = await Seed.LocalAsync(tenant, $"AP{tenant}");
+        var l2 = await Seed.LocalAsync(tenant, $"AQ{tenant}");
+        var p1 = await Seed.PecaAsync(l1, $"P-AP-{tenant}-1");
+        var p2 = await Seed.PecaAsync(l2, $"P-AP-{tenant}-2");
+        using (var ctx = new VeiculandoDataContext())
+        {
+            await ctx.Database.ExecuteSqlCommandAsync(
+                "UPDATE dbo.Local SET Logradouro='ROD. MOGI DUTRA', Numero='KM 0,5', Bairro='PONTE GRANDE', Referencia='Entrada principal' WHERE Id=@p0", l1);
+            await ctx.Database.ExecuteSqlCommandAsync(
+                "UPDATE dbo.Local SET Logradouro='AV. YOSHITERU ONISHI', Numero='', Bairro='NOVA MOGILAR', Referencia='' WHERE Id=@p0", l2);
+        }
+        await Seed.ReservaAsync(tenant, $"AP-{tenant}", p1);
+        var cnpjAgencia = ProspeccaoCarteiraTests.Cnpj(tenant, 9);
+        var (agencia, responsavel) = await AgenciaAsync(tenant, cnpjAgencia, email);
+        var cliente = await ClienteAsync(tenant, "AP9379", "Cliente Teste", ProspeccaoCarteiraTests.Cnpj(tenant, 1));
+        await ContratoAsync(agencia, cliente, DateTime.UtcNow.AddYears(1));
+        var campanha = await CampanhaAsync("AP9379C", agencia, responsavel, cliente, StatusCampanhaEnum.PedidoEmAberto, null);
+        var a = await PedidoAsync(campanha, "AP9379C-0001", StatusPedidoEnum.Solicitado, responsavel);
+        await ItemAsync(a, p1, StatusPedidoItemEnum.Solicitado, 5_697.65m);
+        await ItemAsync(a, p2, StatusPedidoItemEnum.Solicitado, 4_382.81m);
+        var b = await PedidoAsync(campanha, "AP9379C-0002", StatusPedidoEnum.Solicitado, responsavel);
+        await ItemAsync(b, p1, StatusPedidoItemEnum.Deletado, 1m);
+        await ItemAsync(b, p2, StatusPedidoItemEnum.Solicitado, 4_382.81m);
+
+        await Seed.AnuncianteAsync(tenant, email, cnpjAgencia);
+        await AprovarAsync(tenant, email, "ag", cnpjAgencia, agencia);
+        using var factory = new WlApiFactory(_db, tenant);
+        using var app = await LoginAsync(factory, email);
+
+        var pedidos = (await JsonAsync(app, "/api/wl/app/campaigns/AP9379C")).GetProperty("pedidos").EnumerateArray()
+            .ToDictionary(p => p.GetProperty("codigo").GetString()!, p => p.GetProperty("itens").EnumerateArray().ToList());
+
+        pedidos["AP9379C-0001"].Should().HaveCount(2);
+        var ponto = pedidos["AP9379C-0001"].Single(i => i.GetProperty("codigo").GetString() == $"P-AP-{tenant}-1");
+        ponto.GetProperty("endereco").GetString().Should().Be("ROD. MOGI DUTRA, KM 0,5");
+        ponto.GetProperty("bairro").GetString().Should().Be("PONTE GRANDE");
+        ponto.GetProperty("referencia").GetString().Should().Be("Entrada principal");
+        ponto.GetProperty("suporte").GetString().Should().NotBeNullOrEmpty();
+        ponto.GetProperty("valor").GetDecimal().Should().Be(5_697.65m);
+
+        var unico = pedidos["AP9379C-0002"].Should().ContainSingle("o item deletado não foi reservado").Subject;
+        unico.GetProperty("endereco").GetString().Should().Be("AV. YOSHITERU ONISHI", "sem número não sobra vírgula");
+        unico.GetProperty("referencia").ValueKind.Should().Be(JsonValueKind.Null);
+    }
+
     private static async Task<int> PedidoAsync(int campanha, string codigo, StatusPedidoEnum status, int responsavel)
     {
         using var ctx = new VeiculandoDataContext();
