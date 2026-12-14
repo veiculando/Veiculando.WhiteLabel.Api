@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.ComponentModel.DataAnnotations;
 using System.Data;
 using System.Data.Entity;
@@ -91,8 +91,10 @@ public sealed class AppCarteiraController : ControllerBase
         var (vendedora, recusa) = await VendedoraAsync(ct);
         if (recusa != null) return recusa;
         var cnpj = CarteiraProspeccao.Digitos(request?.Cnpj);
-        if (request == null || !WlAppDocuments.Valid(cnpj, "pj"))
-            return BadRequest(new { message = "Informe um CNPJ válido." });
+        // VEI-SUP-78: o cliente pode ser pessoa física (CPF, 11 dígitos) ou jurídica (CNPJ).
+        var pessoaFisica = cnpj.Length == 11;
+        if (request == null || !WlAppDocuments.Valid(cnpj, pessoaFisica ? "pf" : "pj"))
+            return BadRequest(new { message = "Informe um CPF ou CNPJ válido." });
 
         // VEI-SUP-40: trava de aplicação por exibidora em vez de Serializable. A busca do CNPJ
         // por dígitos varre Cliente; em Serializable, dois cadastros simultâneos travavam um ao
@@ -139,14 +141,14 @@ public sealed class AppCarteiraController : ControllerBase
         }
         else
         {
-            var dados = request.Validar();
+            var dados = request.Validar(pessoaFisica);
             if (dados != null) return BadRequest(new { message = dados });
             var ator = await AtorAsync(ct);
             if (ator == null) return Conflict(new { message = "A exibidora não possui usuário comercial de cadastro." });
             var cliente = new Cliente(await _carteira.NovoCodigoClienteAsync(ct),
                 request.NomeFantasia.Trim(), request.RazaoSocial.Trim(),
                 new Endereco(request.Bairro, request.Logradouro, request.Numero, request.Complemento, null, new Cep(request.Cep)),
-                request.Cidade, request.Uf, new Telefone(request.Telefone), new Cnpj(cnpj), request.InscricaoEstadual,
+                request.Cidade, request.Uf, new Telefone(request.Telefone), Cnpj.DeAnunciante(cnpj), request.InscricaoEstadual,
                 request.InscricaoMunicipal, request.Cidade, null, null, null, string.Empty, 0m, ator);
             if (!cliente.IsValid())
                 return BadRequest(new { message = "Dados do cliente não passaram na validação comercial: " +
@@ -202,7 +204,7 @@ public sealed class AppCarteiraController : ControllerBase
                 carteira.AnexarDocumento(original, key, file.ContentType, body.Length, type, vendedora);
                 await _db.SaveChangesAsync(ct);
             }, () => _references.ExistsAsync(key, CancellationToken.None), ct);
-        return Ok(new { type, documentosCompletos = carteira.DocumentosCompletos });
+        return Ok(new { type, documentosCompletos = carteira.DocumentosCompletosPara(await PessoaFisicaAsync(carteira, ct)) });
     }
 
     [HttpPost("{id:guid}/enviar")]
@@ -214,9 +216,10 @@ public sealed class AppCarteiraController : ControllerBase
         var carteira = await MinhaAsync(id, vendedora, ct);
         if (carteira == null) return NotFound();
         var cnpj = await _db.Clientes.Where(c => c.Id == carteira.ClienteId).Select(c => c.Cnpj.Numero).SingleAsync(ct);
-        var dispensar = !carteira.DocumentosCompletos &&
+        var pessoaFisica = Cnpj.EhCpf(cnpj);
+        var dispensar = !carteira.DocumentosCompletosPara(pessoaFisica) &&
             await DocumentosDispensaveisAsync(carteira, CarteiraProspeccao.Digitos(cnpj), ct);
-        try { carteira.Enviar(vendedora, dispensar); }
+        try { carteira.Enviar(vendedora, dispensar, pessoaFisica); }
         catch (InvalidOperationException ex) { return Conflict(new { message = ex.Message }); }
         await _db.SaveChangesAsync(ct);
         return Ok(new { id = carteira.Id, status = carteira.Status.ToString() });
@@ -239,6 +242,9 @@ public sealed class AppCarteiraController : ControllerBase
     private Task<WlCarteiraCliente> MinhaAsync(Guid id, int vendedora, CancellationToken ct) =>
         _db.WlCarteiraClientes.Include(c => c.Documentos)
             .SingleOrDefaultAsync(c => c.Id == id && c.AfiliadaId == _tenant.AfiliadaId && c.VendedorId == vendedora, ct);
+
+    private async Task<bool> PessoaFisicaAsync(WlCarteiraCliente carteira, CancellationToken ct) =>
+        Cnpj.EhCpf(await _db.Clientes.Where(c => c.Id == carteira.ClienteId).Select(c => c.Cnpj.Numero).SingleAsync(ct));
 
     /// <summary>Só a solicitação de cliente que passou por KYC aprovado nesta exibidora dispensa documentos.</summary>
     private async Task<bool> DocumentosDispensaveisAsync(WlCarteiraCliente carteira, string cnpj, CancellationToken ct) =>
@@ -293,9 +299,18 @@ public sealed class AppCarteiraController : ControllerBase
         public string InscricaoMunicipal { get; set; }
 
         /// <summary>Mensagem do primeiro campo faltante, ou nulo. Só vale para cliente novo.</summary>
-        public string Validar()
+        /// <remarks>VEI-SUP-78: pessoa física informa só o nome completo, que ocupa nome e razão social;
+        /// inscrições estadual e municipal não se aplicam.</remarks>
+        public string Validar(bool pessoaFisica = false)
         {
-            if (string.IsNullOrWhiteSpace(NomeFantasia) || string.IsNullOrWhiteSpace(RazaoSocial))
+            if (pessoaFisica)
+            {
+                var nome = string.IsNullOrWhiteSpace(RazaoSocial) ? NomeFantasia : RazaoSocial;
+                if (string.IsNullOrWhiteSpace(nome)) return "Informe o nome completo.";
+                NomeFantasia = RazaoSocial = nome.Trim();
+                InscricaoEstadual = InscricaoMunicipal = null;
+            }
+            else if (string.IsNullOrWhiteSpace(NomeFantasia) || string.IsNullOrWhiteSpace(RazaoSocial))
                 return "Informe nome fantasia e razão social.";
             if (string.IsNullOrWhiteSpace(Telefone)) return "Informe o telefone.";
             if (string.IsNullOrWhiteSpace(Logradouro) || string.IsNullOrWhiteSpace(Numero) ||

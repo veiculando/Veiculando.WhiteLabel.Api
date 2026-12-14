@@ -240,4 +240,6 @@
 # VEI-RD-184: dddae36e25 e o commit de MERGE da PR Core #403 em sprint-16.0 (e-mails
 # do vinculo AfiliadaAgencia, migration AddEmailsAfiliadaAgencia). Contem 34a1212f.
 # SHA de `gh pr view 403 --json mergeCommit`.
-dddae36e255da741346cb06c33dda2a9e9785b19
+# VEI-SUP-78: 6e8bd96c7c e o commit de MERGE da PR Core #415 em main (Cliente PF,
+# Cnpj.DeAnunciante, WlCarteiraCliente.DocumentosCompletosPara). SHA de `gh pr view 415 --json mergeCommit`.
+6e8bd96c7c11bc8ca3454980df490ac0ea6bbb43
