@@ -416,6 +416,37 @@ INSERT Usuario_Operador (Id, IdAfiliada, Colador, Fiscal) VALUES (SCOPE_IDENTITY
         factory.Uploads.Files.Should().ContainSingle();
     }
 
+    // VEI-RD-171: a ordem muda antes de toda gravacao; esgotadas as 3 tentativas, 409 sem gravar a foto.
+    [Fact]
+    public async Task Ordem_alterada_em_todas_as_tentativas_devolve_409()
+    {
+        var (factory, client, op, peca) = await Preparar("cne");
+        using var f = factory; using var c = client;
+        var id = await Ordem(client, op, peca);
+        await ItemDeChecking(peca, "CKCNE");
+        var idCliente = Guid.NewGuid();
+        var interceptor = new AlteraOrdemAntesDoUpdate(_db.ConnectionString, id, sempre: true);
+        System.Data.Entity.Infrastructure.Interception.DbInterception.Add(interceptor);
+        HttpResponseMessage resp;
+        try
+        {
+            using var form = Foto(idCliente);
+            resp = await client.PostAsync($"/api/wl/campo/ordens/{id}/pecas/{peca}/checking", form);
+        }
+        finally
+        {
+            System.Data.Entity.Infrastructure.Interception.DbInterception.Remove(interceptor);
+        }
+        var texto = await resp.Content.ReadAsStringAsync();
+        resp.StatusCode.Should().Be(HttpStatusCode.Conflict, texto);
+        texto.Should().Contain("campo.ordem_alterada");
+        interceptor.Disparos.Should().Be(3, "cada tentativa colide no TimeStamp");
+        using var ctx = new VeiculandoDataContext();
+        (await ctx.CheckingFotos.CountAsync(x => x.IdClienteAcao == idCliente)).Should().Be(0);
+        (await ctx.OrdensServico.Include(o => o.Pecas).SingleAsync(o => o.Id == id)).Pecas.Single()
+            .DataFotoCampo.Should().BeNull();
+    }
+
     // Na primeira gravacao da ordem, outra conexao muda a linha antes do UPDATE:
     // o TimeStamp nao confere e o EF lanca DbUpdateConcurrencyException.
     private sealed class AlteraOrdemAntesDoUpdate
@@ -423,8 +454,10 @@ INSERT Usuario_Operador (Id, IdAfiliada, Colador, Fiscal) VALUES (SCOPE_IDENTITY
     {
         private readonly string _conexao;
         private readonly int _id;
+        private readonly bool _sempre;
         public int Disparos { get; private set; }
-        public AlteraOrdemAntesDoUpdate(string conexao, int id) => (_conexao, _id) = (conexao, id);
+        public AlteraOrdemAntesDoUpdate(string conexao, int id, bool sempre = false) =>
+            (_conexao, _id, _sempre) = (conexao, id, sempre);
 
         public override void ReaderExecuting(System.Data.Common.DbCommand command,
             System.Data.Entity.Infrastructure.Interception.DbCommandInterceptionContext<System.Data.Common.DbDataReader> ctx) =>
@@ -436,7 +469,7 @@ INSERT Usuario_Operador (Id, IdAfiliada, Colador, Fiscal) VALUES (SCOPE_IDENTITY
 
         private void Alterar(System.Data.Common.DbCommand command)
         {
-            if (Disparos > 0 || !command.CommandText.TrimStart().StartsWith("UPDATE [dbo].[OrdemServico]")) return;
+            if ((Disparos > 0 && !_sempre) || !command.CommandText.TrimStart().StartsWith("UPDATE [dbo].[OrdemServico]")) return;
             Disparos++;
             using var conexao = new System.Data.SqlClient.SqlConnection(_conexao);
             conexao.Open();
