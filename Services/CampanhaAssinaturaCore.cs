@@ -16,7 +16,7 @@ namespace Veiculando.WhiteLabel.Api.Services;
 /// "REDE CASA NOBRE" tinha um pedido cancelado e outro aprovado com PI e ficou em
 /// PedidoEmAberto ("rascunho" no App). Aqui valem só os pedidos ativos, o mesmo filtro que o
 /// <c>Campanha.AdicionarPedido</c> do Core já usa.</para>
-/// <para>Reflexão pelo mesmo motivo do <see cref="CampanhaEdicaoCore"/>: o setter de
+/// <para>Reflexão porque o setter de
 /// <c>Status</c> e o <c>RegistrarAlteracao</c> não são públicos no Core fixado em core.ref.
 /// Se a assinatura mudar num bump do core.ref, o tipo falha ao carregar e o teste de aprovação
 /// quebra no CI.</para>
