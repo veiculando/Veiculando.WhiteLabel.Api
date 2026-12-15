@@ -161,6 +161,9 @@ IF NOT EXISTS (SELECT 1 FROM dbo.AgenciaCliente WHERE IdAgencia = 1 AND IdClient
             stored.IdCliente.Should().Be(1);
             stored.IdUsuarioAnunciante.Should().Be(1);
             stored.FonteOrigem.Should().Be(Veiculando.Domain.Enums.FonteOrigemEnum.WhiteLabel);
+            // VEI-RD-72: autoria e agência do responsável da sessão.
+            stored.FonteUsuarioId.Should().Be(1);
+            stored.FonteAgenciaId.Should().Be(stored.IdAgencia);
         }
         finally
         {
