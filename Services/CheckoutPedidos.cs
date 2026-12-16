@@ -298,6 +298,7 @@ public sealed class CheckoutPedidos
         return ResultadoCheckout.Com(200, new
         {
             campaignId = campaign.Id,
+            campaignCode = campaign.Codigo,
             orders = orders.Select(o => new { code = o.Codigo, city = o.Cidade.Nome, period = period.Codigo }).ToArray(),
             total = TotalDosItens(orders)
         });
