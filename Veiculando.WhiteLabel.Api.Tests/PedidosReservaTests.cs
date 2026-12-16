@@ -241,6 +241,46 @@ namespace Veiculando.WhiteLabel.Api.Tests
             detalhe.Itens.Should().NotBeEmpty("os itens vem do Include e nao podem chegar vazios");
         }
 
+        /// <summary>
+        /// VEI-SUP-86: o detalhe traz endereço e período de cada peça, para a
+        /// exibidora saber o que está autorizando. Dados como os de produção:
+        /// espaços sobrando e complemento/referência vazios.
+        /// </summary>
+        [Fact]
+        public async Task Detalhe_da_reserva_traz_endereco_e_periodo_de_cada_peca()
+        {
+            var (factory, client, _, _) = await PrepararAsync("end");
+            using var f = factory;
+            using var c = client;
+
+            using (var ctx = new Veiculando.Data.Contexts.VeiculandoDataContext())
+            {
+                await ctx.Database.ExecuteSqlCommandAsync(@"
+UPDATE Local SET Logradouro = '  Av. Brasil ', Numero = '1500 ', Complemento = '   ',
+                 Bairro = ' Centro', Referencia = NULL
+WHERE Codigo = 'L-end';");
+            }
+
+            var detalhe = await client.GetFromJsonAsync<ReservaDetalheDto>("/api/wl/pedidos-reserva/R-end");
+
+            var item = detalhe!.Itens.Should().ContainSingle().Subject;
+            item.Endereco.Should().Be("Av. Brasil, 1500");
+            item.Bairro.Should().Be("Centro");
+            item.Referencia.Should().BeNull();
+            item.Suporte.Should().Be("Outdoor");
+            item.Periodo.Should().NotBeNull();
+            item.Periodo.DataFim.Should().BeOnOrAfter(item.Periodo.DataInicio);
+        }
+
+        [Theory]
+        [InlineData("Rua A", "10", "Sala 2", "Rua A, 10 - Sala 2")]
+        [InlineData(" Rua A ", null, " ", "Rua A")]
+        [InlineData(null, "10", null, "10")]
+        [InlineData(null, null, null, null)]
+        public void Endereco_ignora_partes_vazias(string rua, string numero, string comp, string esperado) =>
+            Veiculando.WhiteLabel.Api.Controllers.PedidosReservaController
+                .MontarEndereco(rua, numero, comp).Should().Be(esperado);
+
         // ------------------------------------------------------------------
         // Cenario 2 — resposta mista por item
         // ------------------------------------------------------------------
@@ -633,6 +673,9 @@ namespace Veiculando.WhiteLabel.Api.Tests
         private sealed record ResumoRespostaDto(string Message, int Aceitos, int Rejeitados);
         private sealed record ReservaListDto(int Id, string Codigo, string Status);
         private sealed record ReservaDetalheDto(int Id, string Codigo, string Status, ItemDto[] Itens);
-        private sealed record ItemDto(int Id, string PecaCodigo, string LocalCodigo, string Status);
+        private sealed record ItemDto(int Id, string PecaCodigo, string LocalCodigo, string Status,
+            string Suporte = null, string Endereco = null, string Bairro = null, string Referencia = null,
+            string Cidade = null, PeriodoDto Periodo = null);
+        private sealed record PeriodoDto(string Codigo, System.DateTime DataInicio, System.DateTime DataFim);
     }
 }
