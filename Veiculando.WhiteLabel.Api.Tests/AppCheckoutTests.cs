@@ -291,6 +291,91 @@ SET IDENTITY_INSERT dbo.Periodo OFF;");
             .Should().Be(StatusCampanhaEnum.PedidoEmAberto, "a campanha tem pedido solicitado; simulação não a rebaixa");
     }
 
+    /// <summary>VEI-SUP-84: salvar a simulação manda o resumo em PDF para o e-mail do anunciante.</summary>
+    [Fact]
+    public async Task Simulacao_envia_o_resumo_em_pdf_por_email_e_libera_o_download()
+    {
+        const int tenant = 8908;
+        const string email = "checkout-resumo-8908@exemplo.com";
+        var piece = await PrepareAsync(tenant, email, "P-CHK-8908", 8908);
+        await ApproveAsync(tenant, email);
+        using var factory = new WlApiFactory(_db, tenant);
+        using var client = await AppClientAsync(factory, email);
+
+        var resposta = await client.PostAsJsonAsync("/api/wl/app/checkout/simulations",
+            new { pieceIds = new[] { piece }, campaignId = 1, periodCode = "APP8908" });
+        resposta.StatusCode.Should().Be(HttpStatusCode.OK, await resposta.Content.ReadAsStringAsync());
+        var corpo = await resposta.Content.ReadFromJsonAsync<SimulacaoResponse>();
+        corpo.ResumoEnviadoPara.Should().Be(email);
+        corpo.CampaignCode.Should().NotBeNullOrWhiteSpace();
+
+        var envio = factory.EmailSender.Resumos.Should().ContainSingle().Which;
+        envio.Email.Should().Be(email);
+        System.Text.Encoding.ASCII.GetString(envio.Pdf, 0, 5).Should().Be("%PDF-");
+
+        var pedido = corpo.Orders.Single().Code;
+        var pdf = await client.GetAsync($"/api/wl/app/campaigns/{corpo.CampaignCode}/resumo/pdf?pedidos={pedido}");
+        pdf.StatusCode.Should().Be(HttpStatusCode.OK);
+        pdf.Content.Headers.ContentType!.MediaType.Should().Be("application/pdf");
+        (await client.GetAsync($"/api/wl/app/campaigns/{corpo.CampaignCode}/resumo/pdf?pedidos=OUTRO-PEDIDO"))
+            .StatusCode.Should().Be(HttpStatusCode.NotFound, "pedido que não é da campanha não gera PDF");
+        (await client.GetAsync($"/api/wl/app/campaigns/NAO-EXISTE/resumo/pdf?pedidos={pedido}"))
+            .StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public async Task Falha_no_email_do_resumo_nao_derruba_a_simulacao()
+    {
+        const int tenant = 8909;
+        const string email = "checkout-resumo-8909@exemplo.com";
+        var piece = await PrepareAsync(tenant, email, "P-CHK-8909", 8909);
+        await ApproveAsync(tenant, email);
+        using var factory = new WlApiFactory(_db, tenant);
+        using var client = await AppClientAsync(factory, email);
+        factory.EmailSender.FalharProximoEnvio = true;
+
+        var resposta = await client.PostAsJsonAsync("/api/wl/app/checkout/simulations",
+            new { pieceIds = new[] { piece }, campaignId = 1, periodCode = "APP8909" });
+        resposta.StatusCode.Should().Be(HttpStatusCode.OK, await resposta.Content.ReadAsStringAsync());
+        (await resposta.Content.ReadFromJsonAsync<SimulacaoResponse>()).ResumoEnviadoPara.Should().BeNull();
+        using var ctx = new VeiculandoDataContext();
+        (await ctx.Pedidos.CountAsync(p => p.IdPeriodo == 8909 && p.Status == StatusPedidoEnum.Simulacao)).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Na_prospeccao_o_resumo_vai_para_a_vendedora()
+    {
+        const int tenant = 8910;
+        const string email = "checkout-resumo-8910@exemplo.com";
+        var piece = await PrepareAsync(tenant, email, "P-CHK-8910", 8910);
+        await ApproveAsync(tenant, email);
+        const string vendedora = "prosp-vendedora-8910@exemplo.com";
+        await Seed.OperadorAsync(tenant, vendedora, new[] { "PedidoCriar", "UsuarioAfiliadaGerenciar" });
+        int anuncianteId;
+        using (var lookup = new VeiculandoDataContext())
+            anuncianteId = (await lookup.WlUsuariosAnunciante.SingleAsync(u => u.AfiliadaId == tenant && u.Email.Endereco == email)).Id;
+
+        using var factory = new WlApiFactory(_db, tenant);
+        using var operador = await factory.ClienteAutenticadoAsync(vendedora, Seed.SenhaPadrao);
+        var sessao = await (await operador.PostAsJsonAsync("/api/wl/prospeccao/sessao", new { anuncianteId }))
+            .Content.ReadFromJsonAsync<ProspeccaoResponse>();
+        using var client = factory.ClienteAnonimo();
+        var resgate = await client.PostAsJsonAsync("/api/wl/app/prospeccao/sessao",
+            new { Token = sessao.Token, OperadorId = sessao.FonteUsuarioId, AnuncianteId = anuncianteId });
+        resgate.StatusCode.Should().Be(HttpStatusCode.OK, await resgate.Content.ReadAsStringAsync());
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
+            (await resgate.Content.ReadFromJsonAsync<LoginResponse>()).Token);
+
+        var resposta = await client.PostAsJsonAsync("/api/wl/app/checkout/simulations",
+            new { pieceIds = new[] { piece }, campaignId = 1, periodCode = "APP8910" });
+        resposta.StatusCode.Should().Be(HttpStatusCode.OK, await resposta.Content.ReadAsStringAsync());
+        (await resposta.Content.ReadFromJsonAsync<SimulacaoResponse>()).ResumoEnviadoPara.Should().Be(vendedora);
+        factory.EmailSender.Resumos.Should().ContainSingle().Which.Email.Should().Be(vendedora);
+    }
+
+    private sealed record SimulacaoResponse(string CampaignCode, string ResumoEnviadoPara, SimulacaoPedido[] Orders);
+    private sealed record SimulacaoPedido(string Code);
+
     private sealed record ProspeccaoResponse(string Token, int FonteUsuarioId);
 
     private static async Task<int> PrepareAsync(int tenant, string email, string pieceCode, int periodId)
