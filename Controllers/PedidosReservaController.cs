@@ -106,7 +106,9 @@ namespace Veiculando.WhiteLabel.Api.Controllers
             var pr = await _tenant.PedidosReserva
                 .Include(x => x.Pedido.Campanha.Agencia)
                 .Include(x => x.Pedido.Campanha.Cliente)
-                .Include(x => x.Itens.Select(i => i.PedidoItem.Peca.Local))
+                .Include(x => x.Itens.Select(i => i.PedidoItem.Peca.Local.Cidade.Estado))
+                .Include(x => x.Itens.Select(i => i.PedidoItem.Peca.Suporte))
+                .Include(x => x.Itens.Select(i => i.PedidoItem.Periodo))
                 .FirstOrDefaultAsync(x => x.Codigo == codigo);
 
             if (pr == null)
@@ -122,14 +124,54 @@ namespace Veiculando.WhiteLabel.Api.Controllers
                 Agencia = pr.Pedido.Campanha.Agencia?.Nome,
                 Cliente = pr.Pedido.Campanha.Cliente?.Nome,
                 ValorTotalBruto = pr.ValorTotalBruto,
-                Itens = pr.Itens.Select(i => new
-                {
-                    Id = i.IdPedidoItem,
-                    PecaCodigo = i.PedidoItem?.Peca?.Codigo,
-                    LocalCodigo = i.PedidoItem?.Peca?.Local?.Codigo,
-                    Status = i.Status.ToString()
-                })
+                // VEI-SUP-86: a exibidora precisa saber o que está autorizando —
+                // endereço do ponto e período de cada peça, não só os códigos.
+                Itens = pr.Itens
+                    .OrderBy(i => i.PedidoItem?.Periodo?.DataInicio)
+                    .ThenBy(i => i.PedidoItem?.Peca?.Local?.Endereco?.Logradouro)
+                    .ThenBy(i => i.PedidoItem?.Peca?.Codigo)
+                    .Select(i =>
+                    {
+                        var peca = i.PedidoItem?.Peca;
+                        var local = peca?.Local;
+                        var end = local?.Endereco;
+                        var periodo = i.PedidoItem?.Periodo;
+                        return new
+                        {
+                            Id = i.IdPedidoItem,
+                            PecaCodigo = peca?.Codigo,
+                            LocalCodigo = local?.Codigo,
+                            Status = i.Status.ToString(),
+                            Suporte = Limpo(peca?.Suporte?.Nome),
+                            Endereco = MontarEndereco(end?.Logradouro, end?.Numero, end?.Complemento),
+                            Bairro = Limpo(end?.Bairro),
+                            Referencia = Limpo(end?.Referencia),
+                            Cidade = local?.Cidade == null ? null
+                                : Limpo(local.Cidade.Estado == null ? local.Cidade.Nome : $"{local.Cidade.Nome?.Trim()} - {local.Cidade.Estado.Sigla?.Trim()}"),
+                            Periodo = periodo == null ? null : new
+                            {
+                                Codigo = Limpo(periodo.Codigo),
+                                periodo.DataInicio,
+                                periodo.DataFim
+                            },
+                            ValorBruto = i.PedidoItem?.ValorBruto
+                        };
+                    })
             });
+        }
+
+        private static string Limpo(string valor) =>
+            string.IsNullOrWhiteSpace(valor) ? null : valor.Trim();
+
+        /// <summary>"Rua X, 123 - Sala 2", ignorando partes vazias.</summary>
+        public static string MontarEndereco(string logradouro, string numero, string complemento)
+        {
+            var rua = Limpo(logradouro);
+            var num = Limpo(numero);
+            var comp = Limpo(complemento);
+            var texto = rua == null ? num : num == null ? rua : $"{rua}, {num}";
+            if (comp != null) texto = texto == null ? comp : $"{texto} - {comp}";
+            return texto;
         }
 
         /// <summary>

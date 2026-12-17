@@ -25,6 +25,15 @@ namespace Veiculando.WhiteLabel.Api.Tests.Infrastructure
         public Task RecuperacaoAsync(string email, string marca, string link, CancellationToken ct) => EnviarRecuperacaoAsync(email, marca, link, ct);
         public sealed record CodigoCapturado(string Email, string Codigo);
 
+        private readonly ConcurrentQueue<ResumoCapturado> _resumos = new();
+        public IReadOnlyCollection<ResumoCapturado> Resumos => _resumos.ToArray();
+        public Task ResumoSimulacaoAsync(string email, string marca, string campanha, byte[] pdf, string nomeArquivo, CancellationToken ct)
+        {
+            if (FalharProximoEnvio) { FalharProximoEnvio = false; throw new WlPasswordEmailException("Falha simulada de envio."); }
+            _resumos.Enqueue(new ResumoCapturado(email, campanha, pdf, nomeArquivo)); return Task.CompletedTask;
+        }
+        public sealed record ResumoCapturado(string Email, string Campanha, byte[] Pdf, string NomeArquivo);
+
         /// <summary>
         /// Quando <c>true</c>, o próximo envio lança <see cref="WlPasswordEmailException"/> —
         /// simula o SendGrid recusando ou falhando o envio.

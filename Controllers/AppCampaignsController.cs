@@ -162,6 +162,8 @@ public sealed class AppCampaignsController : ControllerBase
             podeVerRelatorio = false,
             // Rascunho criado pela própria sessão; pj não edita campanha que uma agência criou (PO, 09/11).
             podeEditar = criadaPelaSessao && AppCampanhasEscopo.Rascunho.Contains(campanha.Status),
+            // VEI-RD-192: repetir um pedido em outros períodos, com os mesmos pontos.
+            podeRepetirPedido = criadaPelaSessao && !RepeticaoPedido.StatusSemRepeticao.Contains(campanha.Status),
             pedidos = itens
                 .GroupBy(i => i.IdPedido)
                 .Select(g => g.First())
@@ -226,6 +228,31 @@ public sealed class AppCampaignsController : ControllerBase
         if (erro != null) return erro;
         var linhas = await _producao.ListarAsync(campanha, filtro, ct);
         return File(ProducaoCampanhaApp.GerarPdf(code, nome, filtro, linhas), "application/pdf", $"Producao-{code}.pdf");
+    }
+
+    /// <summary>
+    /// VEI-SUP-84: resumo da simulação (pontos, fotos e valores) dos pedidos informados, o mesmo PDF que
+    /// segue por e-mail. Só pedidos da campanha no escopo da sessão e desta exibidora.
+    /// </summary>
+    [HttpGet("{code}/resumo/pdf")]
+    public async Task<IActionResult> ResumoPdf(string code, [FromQuery] string pedidos,
+        [FromServices] ResumoSimulacao resumoSimulacao, CancellationToken ct)
+    {
+        if (!TryUser(out var userId)) return Unauthorized();
+        var codigos = (pedidos ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        if (!CodigoValido(code) || codigos.Length == 0 || codigos.Length > ResumoSimulacao.MaximoPedidos || codigos.Any(c => c.Length > 50))
+            return NotFound(new { message = NaoEncontrada });
+        var escopo = await _escopo.ResolverAsync(User, userId, MensagemSemKyc, ct);
+        if (escopo.StatusErro.HasValue) return Erro(escopo);
+
+        var idCampanha = await escopo.MinhasCampanhas.Where(c => c.Codigo == code).Select(c => (int?)c.Id).FirstOrDefaultAsync(ct);
+        if (idCampanha == null) return NotFound(new { message = NaoEncontrada });
+        var resumo = await resumoSimulacao.MontarAsync(idCampanha.Value, codigos, ct);
+        if (resumo == null) return NotFound(new { message = "Pedido não encontrado." });
+
+        Response.Headers["X-Content-Type-Options"] = "nosniff";
+        return File(ResumoSimulacao.GerarPdf(resumo), "application/pdf", ResumoSimulacao.NomeArquivo(resumo));
     }
 
     /// <summary>

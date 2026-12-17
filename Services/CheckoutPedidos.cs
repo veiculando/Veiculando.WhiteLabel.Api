@@ -48,8 +48,10 @@ public sealed class CheckoutPedidos
         => (_db, _tenant, _jwt, _carteira) = (db, tenant, jwt.Value, carteira);
 
     /// <summary>Cotação assinada, válida por 15 minutos. Revalida campanha, período, peças e preço.</summary>
+    /// <param name="aposFimDaCampanha">Só a repetição de pedido (VEI-RD-192b): aceita período depois do
+    /// fim da campanha, que o fechamento vai ampliar. O checkout comum continua recusando.</param>
     public async Task<ResultadoCheckout> CotarAsync(ClaimsPrincipal user, int userId, int[] pieceIds, int campaignId,
-        string periodCode, CancellationToken ct)
+        string periodCode, CancellationToken ct, bool aposFimDaCampanha = false)
     {
         var buyer = await _tenant.UsuariosAnunciante.SingleOrDefaultAsync(u => u.Id == userId, ct);
         if (buyer == null) return ResultadoCheckout.NaoAutorizado();
@@ -67,7 +69,7 @@ public sealed class CheckoutPedidos
 
         var period = await _db.Periodos.SingleOrDefaultAsync(p =>
             p.Codigo == periodCode && p.StatusExibicao == StatusExibicaoEnum.Ativo &&
-            p.DataFim >= DateTime.UtcNow && p.DataInicio <= campaign.DataFimPrevisto &&
+            p.DataFim >= DateTime.UtcNow && (aposFimDaCampanha || p.DataInicio <= campaign.DataFimPrevisto) &&
             p.DataFim >= campaign.DataInicioPrevisto, ct);
         if (period == null) return ResultadoCheckout.Com(400, new { message = "Período indisponível para esta campanha." });
 
@@ -104,8 +106,10 @@ public sealed class CheckoutPedidos
     }
 
     /// <summary>Fecha a cotação em pedidos. A mesma chave de idempotência devolve o recibo já gravado.</summary>
+    /// <param name="ampliarCampanha">Só a repetição de pedido (VEI-RD-192b): se o período termina depois da
+    /// campanha, o fim dela vai junto, na mesma transação do pedido. Nunca encolhe.</param>
     public async Task<ResultadoCheckout> FecharAsync(ClaimsPrincipal user, int userId, Guid quoteId, string termsVersion,
-        string chave, CancellationToken ct)
+        string chave, CancellationToken ct, bool ampliarCampanha = false)
     {
         var keyHash = HashKey(userId, _tenant.AfiliadaId, chave);
         using var transaction = _db.Database.BeginTransaction(IsolationLevel.Serializable);
@@ -149,7 +153,7 @@ public sealed class CheckoutPedidos
             return ResultadoCheckout.Com(409, new { message = "Campanha ou responsável comercial indisponível." });
         var period = await _db.Periodos.SingleOrDefaultAsync(p =>
             p.Codigo == quote.CodigoPeriodo && p.StatusExibicao == StatusExibicaoEnum.Ativo &&
-            p.DataFim >= DateTime.UtcNow && p.DataInicio <= campaign.DataFimPrevisto &&
+            p.DataFim >= DateTime.UtcNow && (ampliarCampanha || p.DataInicio <= campaign.DataFimPrevisto) &&
             p.DataFim >= campaign.DataInicioPrevisto, ct);
         if (period == null) return ResultadoCheckout.Com(409, new { message = "Período indisponível; solicite nova cotação." });
         var ids = quotedItems.Select(i => i.Id).ToArray();
@@ -170,6 +174,14 @@ public sealed class CheckoutPedidos
         var cityIds = pieces.Select(p => p.Local.IdCidade).Distinct().ToArray();
         if (!await SubstituirSimulacoesAsync(campaign.Id, period.Id, cityIds, ct))
             return ResultadoCheckout.Com(409, new { message = "Já existe pedido nesta campanha, cidade e período." });
+
+        if (ampliarCampanha && period.DataFim.Date > campaign.DataFimPrevisto.Date)
+        {
+            CampanhaEdicaoCore.Aplicar(campaign, campaign.AnuncianteResponsavel, campaign.Nome, campaign.Produto,
+                campaign.Job, campaign.DataInicioPrevisto, period.DataFim.Date, campaign.Verba);
+            if (!campaign.IsValid())
+                return ResultadoCheckout.Com(409, new { message = "Não foi possível ampliar as datas da campanha." });
+        }
 
         // Na prospecção quem cria o pedido é o usuário da exibidora que emitiu a
         // sessão, não o anunciante da campanha. O emissor vem do resgate gravado
@@ -286,6 +298,7 @@ public sealed class CheckoutPedidos
         return ResultadoCheckout.Com(200, new
         {
             campaignId = campaign.Id,
+            campaignCode = campaign.Codigo,
             orders = orders.Select(o => new { code = o.Codigo, city = o.Cidade.Nome, period = period.Codigo }).ToArray(),
             total = TotalDosItens(orders)
         });
