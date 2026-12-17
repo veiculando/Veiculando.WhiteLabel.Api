@@ -177,7 +177,7 @@ public sealed class CheckoutPedidos
 
         if (ampliarCampanha && period.DataFim.Date > campaign.DataFimPrevisto.Date)
         {
-            CampanhaEdicaoCore.Aplicar(campaign, campaign.AnuncianteResponsavel, campaign.Nome, campaign.Produto,
+            campaign.Update(campaign.AnuncianteResponsavel, campaign.Nome, campaign.Produto,
                 campaign.Job, campaign.DataInicioPrevisto, period.DataFim.Date, campaign.Verba);
             if (!campaign.IsValid())
                 return ResultadoCheckout.Com(409, new { message = "Não foi possível ampliar as datas da campanha." });
