@@ -242,6 +242,6 @@
 # SHA de `gh pr view 403 --json mergeCommit`.
 # VEI-SUP-78: 6e8bd96c7c e o commit de MERGE da PR Core #415 em main (Cliente PF,
 # Cnpj.DeAnunciante, WlCarteiraCliente.DocumentosCompletosPara). SHA de `gh pr view 415 --json mergeCommit`.
-# VEI-RD-164: pin TEMPORARIO em 3114ff5e, head da PR Core #419 (Campanha.Update
-# publico). Contem 6e8bd96c. RE-PIN OBRIGATORIO no merge commit da #419 antes do merge aqui.
-3114ff5ead9d37f2ff97b895ef520fdd15a04215
+# VEI-RD-164: c0da749877 e o commit de MERGE da PR Core #419 em main (Campanha.Update
+# publico). Contem 6e8bd96c. SHA de `gh pr view 419 --json mergeCommit`.
+c0da749877f8e69af0b996f8890ac86da3928a8c
