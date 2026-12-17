@@ -338,13 +338,15 @@ public sealed class AppCampaignsController : ControllerBase
             comprometidos.Count == 0 ? null : comprometidos.Max(i => i.FimPeriodo)));
         if (details.Count > 0) return CampanhaAppValidacao.Erro(CampanhaAppValidacao.Mensagem, details);
 
-        // Edição pelo Campanha.Update do Core (ver CampanhaEdicaoCore). O responsável continua o
+        // Edição pelo Campanha.Update do Core (público desde o VEI-RD-164), não pelo
+        // CampanhaCadastroHandler: ele exige a permissão legada CriarCampanha e Cliente aprovado,
+        // que o WhiteLabel não garante. O responsável continua o
         // mesmo: o escopo já garantiu que é a identidade desta sessão. O cliente não muda.
         var campanha = await _db.Campanhas
             .Include(c => c.Cliente)
             .Include(c => c.AnuncianteResponsavel.Agencia)
             .SingleAsync(c => c.Id == alvo.Id, ct);
-        CampanhaEdicaoCore.Aplicar(campanha, campanha.AnuncianteResponsavel, request.Name.Trim(), request.Product.Trim(),
+        campanha.Update(campanha.AnuncianteResponsavel, request.Name.Trim(), request.Product.Trim(),
             string.IsNullOrWhiteSpace(request.Job) ? null : request.Job.Trim(),
             request.StartDate.Date, request.EndDate.Date, request.Budget);
         if (!campanha.IsValid())
@@ -371,7 +373,7 @@ public sealed class AppCampaignsController : ControllerBase
     /// <c>Pedido.AssinarPIAgencia</c>, <c>Campanha.AtualizaStatusAssinatura</c>,
     /// <c>PedidoInsercao.GerarPedidosDeInsercao</c> e a grade de disponibilidade em Autorizada.</para>
     /// <para>Fica de fora a permissão legada <c>FinaceiroAprovador</c>, que nenhum responsável
-    /// comercial do WhiteLabel recebe (mesmo motivo do <see cref="CampanhaEdicaoCore"/>): quem
+    /// comercial do WhiteLabel recebe (o mesmo motivo de a edição não usar o <c>CampanhaCadastroHandler</c>): quem
     /// pode aprovar é decidido pelo escopo da sessão e por ser o responsável do pedido.
     /// O e-mail do Core para a exibidora também fica de fora: o PI aparece no painel.</para>
     /// <para>Ordem: fora do escopo → 404; campanha de outro responsável → 403; fora de Confirmado ou com
