@@ -92,6 +92,8 @@ public sealed class AppMinhasCampanhasEscopoTests
         var clientes = await JsonAsync(app, "/api/wl/app/clients");
         clientes.GetProperty("perfil").GetString().Should().Be("anunciante_direto");
         clientes.GetProperty("clientes").EnumerateArray().Select(c => c.GetProperty("id").GetInt32()).Should().Equal(cliente);
+        // VEI-RD-195: anunciante direto não tem vínculo com agência.
+        (await JsonAsync(app, $"/api/wl/app/clients/{cliente}")).GetProperty("vinculo").ValueKind.Should().Be(JsonValueKind.Null);
     }
 
     [Fact]
@@ -124,6 +126,18 @@ public sealed class AppMinhasCampanhasEscopoTests
         clientes.GetProperty("perfil").GetString().Should().Be("agencia");
         clientes.GetProperty("podeAdicionarAnunciante").GetBoolean().Should().BeTrue("VEI-RD-67d: a agência adiciona anunciante");
         clientes.GetProperty("clientes").EnumerateArray().Select(c => c.GetProperty("id").GetInt32()).Should().Equal(vigente);
+        // VEI-RD-194a: o card do gateway mostra as campanhas ativas e o logo (null sem logo).
+        var cardVigente = clientes.GetProperty("clientes")[0];
+        cardVigente.GetProperty("campanhasAtivas").GetInt32().Should().Be(3);
+        cardVigente.GetProperty("logoUrl").ValueKind.Should().Be(JsonValueKind.Null);
+        // VEI-RD-195: vínculo antigo do Core, sem pedido de representação: vem do contrato.
+        var detalheVigente = await JsonAsync(app, $"/api/wl/app/clients/{vigente}");
+        detalheVigente.GetProperty("campanhasAtivas").GetInt32().Should().Be(3);
+        detalheVigente.GetProperty("kyc").GetProperty("status").GetString().Should().Be("Aprovado");
+        detalheVigente.GetProperty("vinculo").GetProperty("comissaoAgencia").GetDecimal().Should().Be(0m);
+        detalheVigente.GetProperty("vinculo").GetProperty("fim").GetString().Should().EndWith("Z");
+        detalheVigente.GetProperty("historico").GetArrayLength().Should().Be(0);
+        (await app.GetAsync($"/api/wl/app/clients/{expirado}")).StatusCode.Should().Be(HttpStatusCode.NotFound, "contrato vencido sai da carteira");
         var lista = await JsonAsync(app, "/api/wl/app/campaigns");
         lista.EnumerateArray().Select(c => c.GetProperty("codigo").GetString())
             .Should().BeEquivalentTo(new[] { "MC8935V", "MC8935C", "MC8935P" });
@@ -171,6 +185,14 @@ public sealed class AppMinhasCampanhasEscopoTests
         vencido.StatusCode.Should().Be(HttpStatusCode.Conflict);
         (await vencido.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("message").GetString()
             .Should().Be("O contrato com este anunciante não está vigente.");
+
+        // VEI-RD-194a: cancelada e veiculada não contam como ativas.
+        using (var ctx = new VeiculandoDataContext())
+            await ctx.Database.ExecuteSqlCommandAsync(
+                "UPDATE dbo.Campanha SET Status = @p0 WHERE Codigo = 'MC8935C'; UPDATE dbo.Campanha SET Status = @p1 WHERE Codigo = 'MC8935P';",
+                (int)StatusCampanhaEnum.Cancelada, (int)StatusCampanhaEnum.Veiculada);
+        (await JsonAsync(app, "/api/wl/app/clients")).GetProperty("clientes")[0].GetProperty("campanhasAtivas").GetInt32()
+            .Should().Be(1, "só a MC8935V segue ativa");
     }
 
     [Fact]

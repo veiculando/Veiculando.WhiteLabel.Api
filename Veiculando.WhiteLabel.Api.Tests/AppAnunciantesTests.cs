@@ -284,6 +284,45 @@ public sealed class AppAnunciantesTests
         return (await db.Clientes.AsNoTracking().SingleAsync(x => x.Id == clienteId)).StatusExibicao;
     }
 
+    [Fact]
+    public async Task Detalhes_do_anunciante_trazem_kyc_vinculo_e_historico_so_da_carteira()
+    {
+        // VEI-RD-195: tela Detalhes do Anunciante.
+        const int tenant = 8947;
+        var (app, factory, _) = await AgenciaLogadaAsync(tenant, "an-ag-8947@exemplo.com", 9);
+        using var _f = factory;
+        await Seed.OperadorAsync(tenant, "gestor-8947@exemplo.com", new[] { "ClienteGerenciar" }, nome: "Gestora");
+        var gestor = await factory.ClienteAutenticadoAsync("gestor-8947@exemplo.com", Seed.SenhaPadrao);
+        const string Fila = "/api/wl/kyc/app/representacoes";
+
+        var pedido = await EnviadoAsync(app, Pedido(ProspeccaoCarteiraTests.Cnpj(tenant, 1), comissao: 12m), todos: true);
+        var clienteId = (await M.JsonAsync(gestor, $"{Fila}/{pedido}")).GetProperty("clienteId").GetInt32();
+
+        // Antes da aprovação o cliente não está na carteira: 404, como campanha fora do escopo.
+        (await app.GetAsync($"/api/wl/app/clients/{clienteId}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+
+        (await gestor.PostAsync($"{Fila}/{pedido}/aprovar", null)).StatusCode.Should().Be(HttpStatusCode.OK);
+        var resposta = await app.GetAsync($"/api/wl/app/clients/{clienteId}");
+        resposta.StatusCode.Should().Be(HttpStatusCode.OK, await resposta.Content.ReadAsStringAsync());
+        using var json = JsonDocument.Parse(await resposta.Content.ReadAsStringAsync());
+        var d = json.RootElement;
+        d.GetProperty("id").GetInt32().Should().Be(clienteId);
+        d.GetProperty("cnpj").GetString().Should().Be(ProspeccaoCarteiraTests.Cnpj(tenant, 1));
+        d.GetProperty("campanhasAtivas").GetInt32().Should().Be(0);
+        d.GetProperty("kyc").GetProperty("status").GetString().Should().Be("Aprovado");
+        d.GetProperty("kyc").GetProperty("analisadoEm").GetString().Should().EndWith("Z");
+        d.GetProperty("kyc").GetProperty("documentos").GetArrayLength().Should().Be(3);
+        var vinculo = d.GetProperty("vinculo");
+        vinculo.GetProperty("comissaoAgencia").GetDecimal().Should().Be(12m, "percentual, como no pedido");
+        DateTime.Parse(vinculo.GetProperty("fim").GetString()!, null, System.Globalization.DateTimeStyles.AdjustToUniversal).Date
+            .Should().Be(DateTime.UtcNow.Date.AddYears(2));
+        var eventos = d.GetProperty("historico").EnumerateArray().Select(e => e.GetProperty("evento").GetString()).ToList();
+        eventos.First().Should().Be("Aprovado", "o histórico vem do mais recente para o mais antigo");
+        eventos.Should().Contain("Enviado");
+
+        (await app.GetAsync("/api/wl/app/clients/999999")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
     private static async Task<Guid> EnviadoAsync(HttpClient app, object pedido, bool todos)
     {
         var id = (await CriarAsync(app, pedido)).GetProperty("id").GetGuid();
