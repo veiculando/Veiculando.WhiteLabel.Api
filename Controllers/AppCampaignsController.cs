@@ -483,9 +483,10 @@ public sealed class AppClientsController : ControllerBase
 {
     private readonly VeiculandoDataContext _db;
     private readonly AppCampanhasEscopo _escopo;
+    private readonly ITenantQueries _tenant;
 
-    public AppClientsController(VeiculandoDataContext db, AppCampanhasEscopo escopo)
-        => (_db, _escopo) = (db, escopo);
+    public AppClientsController(VeiculandoDataContext db, AppCampanhasEscopo escopo, ITenantQueries tenant)
+        => (_db, _escopo, _tenant) = (db, escopo, tenant);
 
     [HttpGet]
     public async Task<IActionResult> Get(CancellationToken ct)
@@ -526,6 +527,83 @@ public sealed class AppClientsController : ControllerBase
             // VEI-RD-67d: só a agência adiciona anunciante (AppAnunciantesController).
             podeAdicionarAnunciante = escopo.Perfil == "agencia",
             clientes
+        });
+    }
+    /// <summary>
+    /// VEI-RD-195: Detalhes do Anunciante (Figma). Só cliente da carteira vigente da sessão; fora
+    /// dela é 404, como a campanha. Para a agência, KYC, vínculo e histórico vêm do pedido de
+    /// representação mais recente dela para o cliente; sem pedido (vínculo antigo do Core),
+    /// o vínculo vem do contrato da agência com o cliente.
+    /// </summary>
+    [HttpGet("{id:int}")]
+    public async Task<IActionResult> Detalhe(int id, CancellationToken ct)
+    {
+        if (User.FindFirstValue("WlPerfil") != "Anunciante" ||
+            !int.TryParse(User.FindFirstValue("WlAnuncianteId"), out var userId))
+            return Unauthorized();
+        var escopo = await _escopo.ResolverAsync(User, userId,
+            "A aprovação do cadastro é necessária para ver seus anunciantes.", ct);
+        if (escopo.StatusErro.HasValue)
+            return escopo.StatusErro == 401
+                ? Unauthorized()
+                : StatusCode(escopo.StatusErro.Value, new { message = escopo.MensagemErro });
+        if (!await escopo.Clientes.AnyAsync(c => c == id, ct))
+            return NotFound(new { message = "Anunciante não encontrado na sua carteira." });
+
+        var cliente = await _db.Clientes.AsNoTracking().SingleAsync(c => c.Id == id, ct);
+        var ativas = await escopo.MinhasCampanhas
+            .CountAsync(c => c.IdCliente == id && c.Status != StatusCampanhaEnum.Cancelada && c.Status != StatusCampanhaEnum.Veiculada, ct);
+
+        var agenciaId = escopo.Perfil == "anunciante_direto" ? null : escopo.Comprador?.AgenciaId;
+        var representacao = agenciaId == null ? null : await _db.WlRepresentacoes.AsNoTracking()
+            .Where(r => r.AfiliadaId == _tenant.AfiliadaId && r.AgenciaId == agenciaId && r.ClienteId == id)
+            .OrderByDescending(r => r.AtualizadoEm)
+            .Select(r => new
+            {
+                r.Status, r.ComissaoAgencia, r.InicioContrato, r.FimContrato, r.AnalisadoEm, r.CriadoEm,
+                documentos = r.Documentos.Where(d => d.Ativo).OrderBy(d => d.EnviadoEm)
+                    .Select(d => new { d.Tipo, d.Nome, d.EnviadoEm }),
+                historico = r.Historico.OrderByDescending(e => e.Em)
+                    .Select(e => new { e.Evento, e.StatusPara, e.Motivo, e.Em })
+            })
+            .FirstOrDefaultAsync(ct);
+        var contrato = agenciaId == null || representacao != null ? null : await _db.AgenciaClientes.AsNoTracking()
+            .Where(AppCampanhasEscopo.AgenciaClienteVigente(agenciaId.Value, DateTime.UtcNow))
+            .Where(l => l.IdCliente == id)
+            .OrderByDescending(l => l.DataExpiracaoContrato)
+            .Select(l => new { l.ComissaoAgencia, l.DataInicioContrato, l.DataExpiracaoContrato })
+            .FirstOrDefaultAsync(ct);
+
+        static DateTime Utc(DateTime d) => DateTime.SpecifyKind(d, DateTimeKind.Utc);
+        return Ok(new
+        {
+            id = cliente.Id,
+            nome = cliente.Nome,
+            razaoSocial = cliente.RazaoSocial,
+            cnpj = CarteiraProspeccao.Digitos(cliente.Cnpj?.Numero),
+            cidade = string.IsNullOrWhiteSpace(cliente.Cidade) ? null : cliente.Cidade.Trim(),
+            uf = string.IsNullOrWhiteSpace(cliente.Uf) ? null : cliente.Uf.Trim(),
+            logoUrl = string.IsNullOrEmpty(cliente.LogoUrl) ? null : cliente.LogoUrl,
+            campanhasAtivas = ativas,
+            // Na carteira vigente o cadastro está aprovado; o pedido diz quando e com quais documentos.
+            kyc = new
+            {
+                status = representacao?.Status.ToString() ?? "Aprovado",
+                analisadoEm = representacao?.AnalisadoEm is DateTime a ? Utc(a) : (DateTime?)null,
+                documentos = representacao?.documentos.Select(d => new { tipo = d.Tipo, nome = d.Nome, enviadoEm = Utc(d.EnviadoEm) })
+                    ?? Enumerable.Empty<object>()
+            },
+            // Comissão sempre em percentual (12 = 12%): o pedido guarda assim; o contrato do Core, em fração.
+            // Anunciante direto não tem vínculo com agência.
+            vinculo = representacao != null
+                ? new { comissaoAgencia = (decimal?)representacao.ComissaoAgencia, inicio = (DateTime?)Utc(representacao.InicioContrato), fim = (DateTime?)Utc(representacao.FimContrato) }
+                : contrato != null
+                    ? new { comissaoAgencia = (decimal?)(contrato.ComissaoAgencia * 100m), inicio = (DateTime?)Utc(contrato.DataInicioContrato), fim = (DateTime?)Utc(contrato.DataExpiracaoContrato) }
+                    : null,
+            historico = representacao?.historico.Select(e => new
+                {
+                    evento = e.Evento.ToString(), status = e.StatusPara.ToString(), motivo = e.Motivo, em = Utc(e.Em)
+                }) ?? Enumerable.Empty<object>()
         });
     }
 }
