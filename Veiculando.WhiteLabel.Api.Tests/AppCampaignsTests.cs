@@ -166,6 +166,62 @@ public sealed class AppCampaignsTests
         (await client.GetAsync($"/api/wl/app/campaigns/NAO-EXISTE/pedidos/{codigos[0]}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
+    [Fact]
+    public async Task Detalhe_traz_desconto_comissao_e_ultima_atualizacao_do_pedido()
+    {
+        // VEI-RD-196c: subtítulos dos cards de valores e coluna "Última atualização" do Figma.
+        const int tenant = 9385;
+        const string email = "valores-9385@exemplo.com";
+        var peca = await PrepareAsync(tenant, email, "P-VAL-9385", 9385);
+        await ApproveAsync(tenant, email);
+        using var factory = new WlApiFactory(_db, tenant);
+        using var client = await AppClientAsync(factory, email);
+        await OrderAsync(client, peca, "APP9385", "valores-9385");
+
+        // Itens desta exibidora com tabela 1.000, desconto 120 (12%) e comissão 50 cada.
+        using (var ctx = new VeiculandoDataContext())
+            await ctx.Database.ExecuteSqlCommandAsync(@"
+UPDATE i SET ValorTabela = 1000, ValorDescontoNegociado = 120, ValorComissaoAgencia = 50
+FROM dbo.PedidoItem i JOIN dbo.Peca pc ON pc.Id = i.IdPeca JOIN dbo.Local l ON l.Id = pc.IdLocal
+JOIN dbo.Pedido p ON p.Id = i.IdPedido
+WHERE l.IdAfiliada = @p0 AND p.IdCampanha = 1;", tenant);
+
+        // Só pedidos Solicitados (pendentes): desconto já conta, comissão ainda não.
+        using (var json = JsonDocument.Parse(await client.GetStringAsync("/api/wl/app/campaigns/CAMP1")))
+        {
+            var root = json.RootElement;
+            root.GetProperty("descontoNegociadoPercentual").GetDecimal().Should().Be(12m);
+            root.GetProperty("comissaoAgencia").ValueKind.Should().Be(JsonValueKind.Null, "comissão é dos pedidos confirmados");
+        }
+
+        // Um pedido confirmado: a comissão dos itens dele aparece; a data vem do pedido, em UTC.
+        string confirmado;
+        int itensConfirmados;
+        DateTime atualizacao;
+        using (var ctx = new VeiculandoDataContext())
+        {
+            var pedido = await ctx.Pedidos.Where(p => p.IdCampanha == 1 && p.Itens.Any(i => i.Peca.Local.IdAfiliada == tenant))
+                .OrderBy(p => p.Id).FirstAsync();
+            confirmado = pedido.Codigo;
+            await ctx.Database.ExecuteSqlCommandAsync(
+                "UPDATE dbo.Pedido SET Status = 1, DataAtualizacao = '2026-07-20T13:45:00' WHERE Id = @p0", pedido.Id);
+            itensConfirmados = await ctx.PedidoItens.CountAsync(i => i.IdPedido == pedido.Id && i.Peca.Local.IdAfiliada == tenant
+                && i.Status != Veiculando.Domain.Enums.StatusPedidoItemEnum.Deletado);
+            atualizacao = new DateTime(2026, 7, 20, 13, 45, 0, DateTimeKind.Utc);
+        }
+
+        using (var json = JsonDocument.Parse(await client.GetStringAsync("/api/wl/app/campaigns/CAMP1")))
+        {
+            var root = json.RootElement;
+            root.GetProperty("comissaoAgencia").GetDecimal().Should().Be(50m * itensConfirmados);
+            root.GetProperty("descontoNegociadoPercentual").GetDecimal().Should().Be(12m);
+            var linha = root.GetProperty("pedidos").EnumerateArray().Single(p => p.GetProperty("codigo").GetString() == confirmado);
+            var texto = linha.GetProperty("ultimaAtualizacao").GetString()!;
+            texto.Should().EndWith("Z", "o App converte para o fuso de quem vê");
+            DateTime.Parse(texto, null, System.Globalization.DateTimeStyles.AdjustToUniversal).Should().Be(atualizacao);
+        }
+    }
+
     private static async Task OrderAsync(HttpClient client, int piece, string period, string key)
     {
         var quoteResponse = await client.PostAsJsonAsync("/api/wl/app/checkout/quote",

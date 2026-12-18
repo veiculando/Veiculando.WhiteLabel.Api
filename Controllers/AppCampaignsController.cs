@@ -131,6 +131,7 @@ public sealed class AppCampaignsController : ControllerBase
 
         var itens = await _escopo.ItensDaExibidoraAsync(daCampanha, ct);
         var resumo = AppCampanhasEscopo.Resumir(itens);
+        var financeiro = AppCampanhasEscopo.Financeiro(itens);
         var criadaPelaSessao = await daCampanha.AnyAsync(escopo.CriadaPelaSessao, ct);
         // VEI-RD-190: PIs desta exibidora por pedido, para o botão "Baixar PI".
         var pisPorPedido = (await _tenant.PedidosInsercao
@@ -154,6 +155,8 @@ public sealed class AppCampaignsController : ControllerBase
             pedidosConfirmados = resumo.PedidosConfirmados,
             pedidosPendentes = resumo.PedidosPendentes,
             verbaDisponivel = resumo.VerbaDisponivel(campanha.Verba),
+            descontoNegociadoPercentual = financeiro.DescontoPercentual,
+            comissaoAgencia = financeiro.Comissao,
             totalPecas = resumo.TotalPecas,
             pecasConfirmadas = resumo.PecasConfirmadas,
             pecasPendentes = resumo.PecasPendentes,
@@ -183,6 +186,8 @@ public sealed class AppCampaignsController : ControllerBase
                         podeAprovar = criadaPelaSessao && p.StatusPedido == StatusPedidoEnum.Confirmado,
                         pecas = doPedido.Count,
                         valor = doPedido.Sum(i => i.ValorBruto),
+                        // O Core grava DataAtualizacao em UTC; o Kind faz o JSON sair com "Z".
+                        ultimaAtualizacao = DateTime.SpecifyKind(p.AtualizacaoPedido, DateTimeKind.Utc),
                         pedidosInsercao = pisPorPedido[p.IdPedido].OrderBy(c => c).ToList(),
                         // VEI-SUP-79: quais pontos foram reservados, não só quantos.
                         itens = doPedido.OrderBy(i => i.Endereco).ThenBy(i => i.CodigoPeca).Select(i => new

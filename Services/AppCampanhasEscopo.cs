@@ -73,6 +73,11 @@ public sealed class ItemCampanhaApp
     public DateTime FimPeriodo { get; set; }
     public StatusPedidoItemEnum Status { get; set; }
     public decimal ValorBruto { get; set; }
+    // VEI-RD-196c: subtítulos dos cards de valores e "Última atualização" do pedido.
+    public decimal ValorTabela { get; set; }
+    public decimal ValorDescontoNegociado { get; set; }
+    public decimal ValorComissaoAgencia { get; set; }
+    public DateTime AtualizacaoPedido { get; set; }
     public string CodigoPeca { get; set; }
     public string Suporte { get; set; }
     public string Logradouro { get; set; }
@@ -183,6 +188,10 @@ public sealed class AppCampanhasEscopo
                 FimPeriodo = i.Pedido.Periodo.DataFim,
                 Status = i.Status,
                 ValorBruto = i.ValorBruto,
+                ValorTabela = i.ValorTabela,
+                ValorDescontoNegociado = i.ValorDescontoNegociado,
+                ValorComissaoAgencia = i.ValorComissaoAgencia,
+                AtualizacaoPedido = i.Pedido.DataAtualizacao,
                 CodigoPeca = i.Peca.Codigo,
                 Suporte = i.Peca.Suporte.Nome,
                 Logradouro = i.Peca.Local.Endereco.Logradouro,
@@ -191,6 +200,22 @@ public sealed class AppCampanhasEscopo
                 Referencia = i.Peca.Local.Endereco.Referencia
             })
             .ToListAsync(ct);
+    }
+
+    /// <summary>
+    /// VEI-RD-196c: subtítulos do Figma. Desconto negociado (%) sobre o valor de tabela dos pedidos
+    /// confirmados e pendentes (fora simulações); comissão de agência (R$) dos confirmados.
+    /// Null quando não há desconto ou comissão (anunciante direto), para o App esconder a linha.
+    /// </summary>
+    public static (decimal? DescontoPercentual, decimal? Comissao) Financeiro(IEnumerable<ItemCampanhaApp> itens)
+    {
+        var lista = itens.ToList();
+        var comprometidos = lista.Where(i => PedidosConfirmados.Contains(i.StatusPedido) || PedidosPendentes.Contains(i.StatusPedido)).ToList();
+        var tabela = comprometidos.Sum(i => i.ValorTabela);
+        var desconto = comprometidos.Sum(i => i.ValorDescontoNegociado);
+        var comissao = lista.Where(i => PedidosConfirmados.Contains(i.StatusPedido)).Sum(i => i.ValorComissaoAgencia);
+        return (tabela > 0 && desconto > 0 ? Math.Round(desconto / tabela * 100, 2) : null,
+                comissao > 0 ? comissao : null);
     }
 
     /// <summary>Valores em R$ e contagens de peças pelas regras do <c>CampanhaDetalheResult</c> do Core.</summary>
