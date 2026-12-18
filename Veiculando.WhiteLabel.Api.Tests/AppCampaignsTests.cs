@@ -117,7 +117,7 @@ public sealed class AppCampaignsTests
         order.StatusCode.Should().Be(HttpStatusCode.OK, await order.Content.ReadAsStringAsync());
     }
 
-    private static async Task<int> PrepareAsync(int tenant, string email, string pieceCode, int periodId)
+    internal static async Task<int> PrepareAsync(int tenant, string email, string pieceCode, int periodId)
     {
         var local = await Seed.LocalAsync(tenant, $"CMP{tenant}");
         var piece = await Seed.PecaAsync(local, pieceCode);
@@ -137,7 +137,7 @@ SET IDENTITY_INSERT dbo.Periodo OFF;", tenant, periodId, $"APP{periodId}");
         return piece;
     }
 
-    private static async Task ApproveAsync(int tenant, string email)
+    internal static async Task ApproveAsync(int tenant, string email)
     {
         using var ctx = new VeiculandoDataContext();
         var user = await ctx.WlUsuariosAnunciante.SingleAsync(u => u.AfiliadaId == tenant && u.Email.Endereco == email);
@@ -151,7 +151,7 @@ SET IDENTITY_INSERT dbo.Periodo OFF;", tenant, periodId, $"APP{periodId}");
         await ctx.SaveChangesAsync();
     }
 
-    private static async Task<HttpClient> AppClientAsync(WlApiFactory factory, string email)
+    internal static async Task<HttpClient> AppClientAsync(WlApiFactory factory, string email)
     {
         var client = factory.ClienteAnonimo();
         var response = await client.PostAsJsonAsync("/api/wl/app/auth/login", new { email, password = Seed.SenhaPadrao });
