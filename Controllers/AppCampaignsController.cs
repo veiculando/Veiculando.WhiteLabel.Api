@@ -131,6 +131,7 @@ public sealed class AppCampaignsController : ControllerBase
 
         var itens = await _escopo.ItensDaExibidoraAsync(daCampanha, ct);
         var resumo = AppCampanhasEscopo.Resumir(itens);
+        var financeiro = AppCampanhasEscopo.Financeiro(itens);
         var criadaPelaSessao = await daCampanha.AnyAsync(escopo.CriadaPelaSessao, ct);
         // VEI-RD-190: PIs desta exibidora por pedido, para o botão "Baixar PI".
         var pisPorPedido = (await _tenant.PedidosInsercao
@@ -154,6 +155,8 @@ public sealed class AppCampaignsController : ControllerBase
             pedidosConfirmados = resumo.PedidosConfirmados,
             pedidosPendentes = resumo.PedidosPendentes,
             verbaDisponivel = resumo.VerbaDisponivel(campanha.Verba),
+            descontoNegociadoPercentual = financeiro.DescontoPercentual,
+            comissaoAgencia = financeiro.Comissao,
             totalPecas = resumo.TotalPecas,
             pecasConfirmadas = resumo.PecasConfirmadas,
             pecasPendentes = resumo.PecasPendentes,
@@ -183,6 +186,8 @@ public sealed class AppCampaignsController : ControllerBase
                         podeAprovar = criadaPelaSessao && p.StatusPedido == StatusPedidoEnum.Confirmado,
                         pecas = doPedido.Count,
                         valor = doPedido.Sum(i => i.ValorBruto),
+                        // O Core grava DataAtualizacao em UTC; o Kind faz o JSON sair com "Z".
+                        ultimaAtualizacao = DateTime.SpecifyKind(p.AtualizacaoPedido, DateTimeKind.Utc),
                         pedidosInsercao = pisPorPedido[p.IdPedido].OrderBy(c => c).ToList(),
                         // VEI-SUP-79: quais pontos foram reservados, não só quantos.
                         itens = doPedido.OrderBy(i => i.Endereco).ThenBy(i => i.CodigoPeca).Select(i => new
@@ -205,6 +210,110 @@ public sealed class AppCampaignsController : ControllerBase
                 estado = campanha.Status == StatusCampanhaEnum.Veiculada ? "concluido"
                     : campanha.Status == StatusCampanhaEnum.Checking ? "parcial" : "indisponivel"
             }
+        });
+    }
+
+    /// <summary>
+    /// Pedido Detalhe (VEI-RD-69a/b/e, PRD §4.5.4): cabeçalho, quatro valores em R$, execução
+    /// e itens. Valores somados só dos itens desta exibidora: o pedido do Core pode ter peças
+    /// de outras, e os totais gravados nele as incluiriam.
+    /// </summary>
+    [HttpGet("{code}/pedidos/{pedido}")]
+    public async Task<IActionResult> Pedido(string code, string pedido, CancellationToken ct)
+    {
+        if (!TryUser(out var userId)) return Unauthorized();
+        if (!CodigoValido(code) || !CodigoValido(pedido)) return NotFound(new { message = NaoEncontrada });
+        var escopo = await _escopo.ResolverAsync(User, userId, MensagemSemKyc, ct);
+        if (escopo.StatusErro.HasValue) return Erro(escopo);
+
+        var daCampanha = escopo.MinhasCampanhas.Where(c => c.Codigo == code);
+        var campanha = await daCampanha
+            .Select(c => new { c.Id, c.Codigo, c.Nome, Cliente = c.Cliente.Nome })
+            .FirstOrDefaultAsync(ct);
+        if (campanha == null) return NotFound(new { message = NaoEncontrada });
+
+        var itens = await _db.PedidoItens.AsNoTracking()
+            .Where(AppCampanhasEscopo.ItemDaExibidora(_tenant.AfiliadaId))
+            .Where(i => i.Pedido.IdCampanha == campanha.Id && i.Pedido.Codigo == pedido
+                        && !AppCampanhasEscopo.PedidosForaDoHistorico.Contains(i.Pedido.Status))
+            .Select(i => new
+            {
+                i.Pedido.Status,
+                Estado = i.Pedido.Cidade.Estado.Sigla,
+                Cidade = i.Pedido.Cidade.Nome,
+                CodigoPeriodo = i.Pedido.Periodo.Codigo,
+                Inicio = i.Pedido.Periodo.DataInicio,
+                Fim = i.Pedido.Periodo.DataFim,
+                StatusItem = i.Status,
+                CodigoPeca = i.Peca.Codigo,
+                TemFoto = i.Peca.Foto.ArquivoNome != null && i.Peca.Foto.ArquivoNome != "",
+                Suporte = i.Peca.Suporte.Nome,
+                Logradouro = i.Peca.Local.Endereco.Logradouro,
+                Numero = i.Peca.Local.Endereco.Numero,
+                Bairro = i.Peca.Local.Endereco.Bairro,
+                i.ValorTabela,
+                i.DescontoNegociado,
+                i.ValorDescontoNegociado,
+                i.ValorBruto,
+                i.ValorComissaoAgencia,
+                i.ValorLiquidoVeiculacao
+            })
+            .ToListAsync(ct);
+        if (itens.Count == 0) return NotFound(new { message = "Pedido não encontrado nesta campanha." });
+
+        var p = itens[0];
+        var tabela = itens.Sum(i => i.ValorTabela);
+        var desconto = itens.Sum(i => i.ValorDescontoNegociado);
+        var bruto = itens.Sum(i => i.ValorBruto);
+        var comissao = itens.Sum(i => i.ValorComissaoAgencia);
+        var liquido = itens.Sum(i => i.ValorLiquidoVeiculacao);
+        static decimal Pct(decimal parte, decimal todo) => todo == 0 ? 0 : Math.Round(parte / todo * 100, 2);
+
+        var confirmados = itens.Where(i => i.StatusItem is StatusPedidoItemEnum.Confirmado
+            or StatusPedidoItemEnum.CheckingRecebido or StatusPedidoItemEnum.CheckingAprovado).ToList();
+        var publicados = itens.Where(i => i.StatusItem == StatusPedidoItemEnum.CheckingAprovado).ToList();
+
+        return Ok(new
+        {
+            codigo = pedido,
+            status = StatusPedido(p.Status),
+            simulacao = p.Status == StatusPedidoEnum.Simulacao,
+            campanha = new { codigo = campanha.Codigo, nome = campanha.Nome },
+            anunciante = campanha.Cliente,
+            estado = p.Estado,
+            cidade = p.Cidade,
+            periodo = new { codigo = p.CodigoPeriodo, dataInicio = p.Inicio, dataFim = p.Fim },
+            financeiro = new
+            {
+                valorTabela = tabela,
+                descontoNegociado = desconto,
+                descontoNegociadoPercentual = Pct(desconto, tabela),
+                valorBruto = bruto,
+                comissaoAgencia = comissao,
+                comissaoAgenciaPercentual = Pct(comissao, bruto),
+                valorLiquidoVeiculacao = liquido
+            },
+            execucao = new
+            {
+                budget = bruto,
+                confirmadas = new { pecas = confirmados.Count, valor = confirmados.Sum(i => i.ValorBruto) },
+                emAberto = new { pecas = itens.Count - confirmados.Count, valor = bruto - confirmados.Sum(i => i.ValorBruto) },
+                publicadas = new { pecas = publicados.Count, valor = publicados.Sum(i => i.ValorBruto) }
+            },
+            itens = itens.OrderBy(i => i.Logradouro).ThenBy(i => i.CodigoPeca).Select(i => new
+            {
+                codigo = i.CodigoPeca,
+                temFoto = i.TemFoto,
+                suporte = i.Suporte,
+                endereco = string.Join(", ", new[] { i.Logradouro, i.Numero }.Where(x => !string.IsNullOrWhiteSpace(x))),
+                bairro = string.IsNullOrWhiteSpace(i.Bairro) ? null : i.Bairro.Trim(),
+                periodo = i.CodigoPeriodo,
+                status = i.StatusItem.ToString(),
+                valorTabela = i.ValorTabela,
+                desconto = i.ValorDescontoNegociado,
+                descontoPercentual = i.DescontoNegociado,
+                valorBruto = i.ValorBruto
+            })
         });
     }
 
