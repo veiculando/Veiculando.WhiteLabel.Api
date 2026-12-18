@@ -224,7 +224,7 @@ public sealed class ResumoSimulacao
         return saida.ToArray();
     }
 
-    private static bool DesenharFoto(XGraphics gfx, byte[] foto, double x, double y, double largura, double altura)
+    internal static bool DesenharFoto(XGraphics gfx, byte[] foto, double x, double y, double largura, double altura)
     {
         if (foto == null || foto.Length == 0) return false;
         try
@@ -246,7 +246,7 @@ public sealed class ResumoSimulacao
         }
     }
 
-    private static string Cortar(XGraphics gfx, string texto, XFont fonte, double largura)
+    internal static string Cortar(XGraphics gfx, string texto, XFont fonte, double largura)
     {
         if (gfx.MeasureString(texto, fonte).Width <= largura) return texto;
         while (texto.Length > 1 && gfx.MeasureString(texto + "…", fonte).Width > largura) texto = texto[..^1];
