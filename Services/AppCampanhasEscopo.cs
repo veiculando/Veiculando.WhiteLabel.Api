@@ -134,7 +134,7 @@ public sealed class AppCampanhasEscopo
     public static readonly StatusPedidoEnum[] PedidosPendentes =
         { StatusPedidoEnum.Solicitado, StatusPedidoEnum.ItensIndisponiveis };
 
-    private static readonly StatusPedidoEnum[] PedidosForaDoHistorico =
+    internal static readonly StatusPedidoEnum[] PedidosForaDoHistorico =
         { StatusPedidoEnum.Cancelado, StatusPedidoEnum.Revisado };
 
     private readonly VeiculandoDataContext _db;

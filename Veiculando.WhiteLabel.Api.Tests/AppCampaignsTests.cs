@@ -102,6 +102,70 @@ public sealed class AppCampaignsTests
         afterUnlink.RootElement.EnumerateArray().Should().NotContain(c => c.GetProperty("codigo").GetString() == "CAMP1");
     }
 
+    [Fact]
+    public async Task Pedido_detalhe_soma_so_itens_da_exibidora_e_respeita_o_escopo()
+    {
+        // VEI-RD-69a/b/e.
+        const int tenant = 9383;
+        const int outro = 9384;
+        const string email = "pedido-9383@exemplo.com";
+        const string emailOutro = "pedido-9384@exemplo.com";
+
+        var pecaOutro = await PrepareAsync(outro, emailOutro, "P-PED-9384", 9384);
+        await ApproveAsync(outro, emailOutro);
+        using (var factoryOutro = new WlApiFactory(_db, outro))
+        using (var clientOutro = await AppClientAsync(factoryOutro, emailOutro))
+            await OrderAsync(clientOutro, pecaOutro, "APP9384", "pedido-9384");
+
+        var peca = await PrepareAsync(tenant, email, "P-PED-9383", 9383);
+        await ApproveAsync(tenant, email);
+        using var factory = new WlApiFactory(_db, tenant);
+        using var client = await AppClientAsync(factory, email);
+        await OrderAsync(client, peca, "APP9383", "pedido-9383");
+
+        using var detailJson = JsonDocument.Parse(await client.GetStringAsync("/api/wl/app/campaigns/CAMP1"));
+        var codigos = detailJson.RootElement.GetProperty("pedidos").EnumerateArray().Select(p => p.GetProperty("codigo").GetString()!).ToList();
+        codigos.Should().NotBeEmpty();
+
+        foreach (var codigo in codigos)
+        {
+            decimal tabela, bruto, comissao, liquido;
+            int itens;
+            using (var ctx = new VeiculandoDataContext())
+            {
+                var doPedido = ctx.PedidoItens.Where(i => i.Pedido.Codigo == codigo && i.Pedido.IdCampanha == 1
+                    && i.Peca.Local.IdAfiliada == tenant && i.Status != Veiculando.Domain.Enums.StatusPedidoItemEnum.Deletado);
+                itens = await doPedido.CountAsync();
+                tabela = await doPedido.SumAsync(i => i.ValorTabela);
+                bruto = await doPedido.SumAsync(i => i.ValorBruto);
+                comissao = await doPedido.SumAsync(i => i.ValorComissaoAgencia);
+                liquido = await doPedido.SumAsync(i => i.ValorLiquidoVeiculacao);
+            }
+
+            var resposta = await client.GetAsync($"/api/wl/app/campaigns/CAMP1/pedidos/{codigo}");
+            resposta.StatusCode.Should().Be(HttpStatusCode.OK, await resposta.Content.ReadAsStringAsync());
+            using var json = JsonDocument.Parse(await resposta.Content.ReadAsStringAsync());
+            var root = json.RootElement;
+            root.GetProperty("codigo").GetString().Should().Be(codigo);
+            root.GetProperty("campanha").GetProperty("codigo").GetString().Should().Be("CAMP1");
+            var fin = root.GetProperty("financeiro");
+            fin.GetProperty("valorTabela").GetDecimal().Should().Be(tabela);
+            fin.GetProperty("valorBruto").GetDecimal().Should().Be(bruto);
+            fin.GetProperty("comissaoAgencia").GetDecimal().Should().Be(comissao);
+            fin.GetProperty("valorLiquidoVeiculacao").GetDecimal().Should().Be(liquido);
+            var exec = root.GetProperty("execucao");
+            exec.GetProperty("budget").GetDecimal().Should().Be(bruto);
+            (exec.GetProperty("confirmadas").GetProperty("valor").GetDecimal() + exec.GetProperty("emAberto").GetProperty("valor").GetDecimal())
+                .Should().Be(bruto);
+            root.GetProperty("itens").GetArrayLength().Should().Be(itens);
+            root.GetProperty("itens").EnumerateArray().Should().OnlyContain(i => i.GetProperty("codigo").GetString() == "P-PED-9383");
+        }
+
+        // Pedido de outra campanha ou inexistente: 404.
+        (await client.GetAsync("/api/wl/app/campaigns/CAMP1/pedidos/NAO-EXISTE")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await client.GetAsync($"/api/wl/app/campaigns/NAO-EXISTE/pedidos/{codigos[0]}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
     private static async Task OrderAsync(HttpClient client, int piece, string period, string key)
     {
         var quoteResponse = await client.PostAsJsonAsync("/api/wl/app/checkout/quote",
