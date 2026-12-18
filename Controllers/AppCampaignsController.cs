@@ -500,11 +500,25 @@ public sealed class AppClientsController : ControllerBase
                 ? Unauthorized()
                 : StatusCode(escopo.StatusErro.Value, new { message = escopo.MensagemErro });
 
-        var clientes = await _db.Clientes.AsNoTracking()
+        // VEI-RD-194a: o card do gateway mostra o logo e as campanhas ativas. LogoUrl é calculado
+        // na entidade (URL do blob), por isso a lista é materializada antes de projetar.
+        var entidades = await _db.Clientes.AsNoTracking()
             .Where(c => escopo.Clientes.Contains(c.Id))
             .OrderBy(c => c.Nome)
-            .Select(c => new { id = c.Id, nome = c.Nome, cnpj = c.Cnpj.Numero })
             .ToListAsync(ct);
+        var ativas = await escopo.MinhasCampanhas
+            .Where(c => c.Status != StatusCampanhaEnum.Cancelada && c.Status != StatusCampanhaEnum.Veiculada)
+            .GroupBy(c => c.IdCliente)
+            .Select(g => new { IdCliente = g.Key, Total = g.Count() })
+            .ToDictionaryAsync(g => g.IdCliente, g => g.Total, ct);
+        var clientes = entidades.Select(c => new
+        {
+            id = c.Id,
+            nome = c.Nome,
+            cnpj = c.Cnpj?.Numero,
+            logoUrl = string.IsNullOrEmpty(c.LogoUrl) ? null : c.LogoUrl,
+            campanhasAtivas = ativas.TryGetValue(c.Id, out var total) ? total : 0
+        }).ToList();
 
         return Ok(new
         {
