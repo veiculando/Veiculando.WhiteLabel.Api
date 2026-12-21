@@ -292,6 +292,34 @@ public class UploadsIntegrationTests
     }
 
     [Fact]
+    public async Task Falha_no_envio_nao_desfaz_troca_feita_pelo_core_no_meio_tempo()
+    {
+        // VEI-RD-156d: o envio do WL falha (timeout) e o Core grava outra foto nesse
+        // intervalo. A restauração não pode devolver a foto anterior por cima da do Core.
+        const int tenant = 7915;
+        await Seed.OperadorAsync(tenant, "timeout7915@teste.local", new[] { "PecaGerenciar" });
+        var local = await Seed.LocalAsync(tenant, "UL7915");
+        var peca = await Seed.PecaAsync(local, "UP7915");
+        using var factory = new WlApiFactory(_db, tenant);
+        using var client = await factory.ClienteAutenticadoAsync("timeout7915@teste.local", Seed.SenhaPadrao);
+        var route = $"/api/wl/pecas/locais/{local}/pecas/{peca}/foto";
+        using (var form = PhotoJpg()) (await client.PostAsync(route, form)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var doCore = GerarJpg(Color.Green);
+        factory.FileServer.FalharUploadFoto = true;
+        factory.FileServer.AoFalharFoto = () =>
+        {
+            factory.FileServer.AoFalharFoto = null;
+            factory.FileServer.FalharUploadFoto = false;
+            factory.FileServer.FotosPeca["up7915.jpg"] = doCore;
+        };
+        using (var nova = PhotoJpg(conteudo: OutroJpg))
+            (await client.PostAsync(route, nova)).StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+
+        factory.FileServer.FotosPeca["up7915.jpg"].Should().Equal(doCore);
+    }
+
+    [Fact]
     public async Task Trocas_simultaneas_nao_se_desfazem_e_nenhuma_foto_se_perde()
     {
         const int tenant = 7912;

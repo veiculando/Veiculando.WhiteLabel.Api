@@ -42,6 +42,8 @@ namespace Veiculando.WhiteLabel.Api.Tests.Infrastructure
 
         /// <summary>Roda depois de gravar uma foto, para simular o que acontece em seguida.</summary>
         public Action? AoGravarFoto { get; set; }
+        /// <summary>Roda quando o upload da foto falha (simula outra gravação durante o timeout).</summary>
+        public Action? AoFalharFoto { get; set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request, CancellationToken cancellationToken)
@@ -87,7 +89,11 @@ namespace Veiculando.WhiteLabel.Api.Tests.Infrastructure
             // Mesma rota e mesmo campo que o FileServer do Core aceita.
             if (request.Method == HttpMethod.Post && url.EndsWith("upload/peca-foto"))
             {
-                if (FalharUploadFoto) return new HttpResponseMessage(HttpStatusCode.InternalServerError);
+                if (FalharUploadFoto)
+                {
+                    AoFalharFoto?.Invoke();
+                    return new HttpResponseMessage(HttpStatusCode.InternalServerError);
+                }
                 foreach (var parte in (MultipartFormDataContent)request.Content!)
                 {
                     var nome = parte.Headers.ContentDisposition?.FileName?.Trim('"');

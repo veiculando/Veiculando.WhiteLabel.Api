@@ -84,16 +84,14 @@ public sealed class UploadsController : WlCoreProxyControllerBase
             // privado, com formato e resolução cheios.
             if (preparada.GuardarOriginal) await GuardarCopiaAsync(peca.Id, original, preparada.ContentTypeOriginal, ct);
 
-            var enviado = false;
             try
             {
                 await _fotoFileServer.EnviarAsync(peca.Codigo, preparada.Jpg, ct);
-                enviado = true;
                 await GravarFotoAsync(peca, nome, ct);
             }
             catch
             {
-                await RestaurarFotoAsync(peca.Codigo, anterior, preparada.Jpg, enviado);
+                await RestaurarFotoAsync(peca.Codigo, anterior, preparada.Jpg);
                 throw;
             }
             var hash = Convert.ToHexString(SHA256.HashData(preparada.Jpg)).ToLowerInvariant();
@@ -147,7 +145,7 @@ public sealed class UploadsController : WlCoreProxyControllerBase
     /// Devolve ao FileServer o arquivo substituído quando a troca não se completa, a
     /// menos que outra gravação já o tenha trocado depois desta.
     /// </summary>
-    private async Task RestaurarFotoAsync(string codigoPeca, FotoPecaArquivo anterior, byte[] enviada, bool enviado)
+    private async Task RestaurarFotoAsync(string codigoPeca, FotoPecaArquivo anterior, byte[] enviada)
     {
         // Sem foto anterior não há o que devolver, e o FileServer não tem rota para apagar.
         if (anterior == null) return;
@@ -158,7 +156,9 @@ public sealed class UploadsController : WlCoreProxyControllerBase
             var nome = FileServerFotoPeca.NomeDaPeca(codigoPeca);
             var atual = await _fotoFileServer.ObterParaCopiaAsync(nome, prazo.Token);
             if (atual != null && atual.Conteudo.AsSpan().SequenceEqual(anterior.Conteudo)) return;
-            if (enviado && atual != null && !atual.Conteudo.AsSpan().SequenceEqual(enviada))
+            // Mesmo sem confirmação do envio (timeout), só devolve a anterior se o arquivo
+            // atual for o que este pedido mandou: outro conteúdo é troca feita no Core.
+            if (atual != null && !atual.Conteudo.AsSpan().SequenceEqual(enviada))
             {
                 _logger.LogWarning("WL_FOTO_PECA_RESTORE_SKIPPED tenant={Tenant} peca={Codigo}: arquivo alterado por outra gravação", _tenant.AfiliadaId, codigoPeca);
                 return;
