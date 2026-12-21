@@ -1,3 +1,4 @@
+﻿using Veiculando.Shared.Uploads;
 using System;
 using System.Collections.Generic;
 using System.Data.Entity;
@@ -59,7 +60,7 @@ public sealed class UploadsController : WlCoreProxyControllerBase
         // Uma foto só por peça: grava no FileServer com o nome do Core (`{Codigo}.jpg`
         // em minúsculas), para Core e WL verem a mesma. PNG é convertido para JPG.
         const long limite = 10 * 1024 * 1024 - 1;
-        if (!FotoValida(foto, limite, out var error)) return BadRequest(new { message = error });
+        if (!FotoValida(foto, PoliticaUpload.FotoPeca, out _, out var error)) return BadRequest(new { message = error });
         var nome = FileServerFotoPeca.NomeDaPeca(peca.Codigo);
         if (!FileServerFotoPeca.NomeValido(nome))
             return UnprocessableEntity(new { message = "O código desta peça não permite gravar a foto." });
@@ -70,7 +71,7 @@ public sealed class UploadsController : WlCoreProxyControllerBase
             if (original == null) return StatusCode(413, new { message = "Arquivo maior que o limite permitido." });
             if (original.Length != foto.Length || original.Length == 0) return BadRequest(new { message = "Upload incompleto. Selecione o arquivo e tente novamente." });
             var preparada = FotoPecaImagem.Preparar(original);
-            if (preparada == null) return BadRequest(new { message = "O arquivo não é uma foto JPG ou PNG válida." });
+            if (preparada == null) return BadRequest(new { message = PoliticaUpload.FotoPeca.MensagemFormato });
             if (preparada.Jpg.Length > limite) return StatusCode(413, new { message = "Arquivo maior que o limite permitido." });
 
             using var trava = await _fotoTrava.AdquirirAsync(peca.Id, ct);
@@ -244,7 +245,7 @@ public sealed class UploadsController : WlCoreProxyControllerBase
             .Include(i => i.PedidoInsercao.Itens.Select(x => x.PedidoItem))
             .SingleOrDefaultAsync(i => i.IdPedidoItem == idItemPI && i.PedidoInsercao.StatusExibicao == StatusExibicaoEnum.Ativo, ct);
         if (item == null) return NotFound(new { message = "Item de PI não encontrado." });
-        if (!FotoValida(foto, 15 * 1024 * 1024, out var error)) return BadRequest(new { message = error });
+        if (!FotoValida(foto, PoliticaUpload.Checking, out var extensao, out var error)) return BadRequest(new { message = error });
 
         UsuarioAfiliada actor;
         try
@@ -261,7 +262,7 @@ public sealed class UploadsController : WlCoreProxyControllerBase
         }
 
         CheckingFoto gravada = null;
-        return await ExecutarUpload(foto, "checking", idItemPI, 15 * 1024 * 1024, async file =>
+        return await ExecutarUpload(foto, extensao, "checking", idItemPI, 15 * 1024 * 1024, async file =>
         {
             using var transaction = _db.Database.BeginTransaction(System.Data.IsolationLevel.Serializable);
             var checking = await _db.Checkings
@@ -410,14 +411,11 @@ public sealed class UploadsController : WlCoreProxyControllerBase
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested) { return StorageError(ex); }
     }
 
-    private bool FotoValida(IFormFile file, long maxBytes, out string error)
-    {
-        if (!_validation.IsValidFile(file, maxBytes, out error)) return false;
-        if (file.ContentType != "image/jpeg" && file.ContentType != "image/png") { error = "Envie uma foto JPG ou PNG."; return false; }
-        return true;
-    }
+    // VEI-RD-156b: formatos e limite da PoliticaUpload; a extensão vem do conteúdo.
+    private bool FotoValida(IFormFile file, RegraUpload regra, out string extensao, out string error) =>
+        _validation.Validar(file, regra, out extensao, out error);
 
-    private async Task<IActionResult> ExecutarUpload(IFormFile foto, string kind, int id, long limit, Func<WlStoredFile, Task> commit, CancellationToken ct,
+    private async Task<IActionResult> ExecutarUpload(IFormFile foto, string extensao, string kind, int id, long limit, Func<WlStoredFile, Task> commit, CancellationToken ct,
         Func<WlStoredFile, byte[], Task> depois = null)
     {
         if (WlUsuarioId is not > 0) return Forbid();
@@ -436,8 +434,8 @@ public sealed class UploadsController : WlCoreProxyControllerBase
             body.Position = 0;
             var hash = Convert.ToHexString(await SHA256.HashDataAsync(body, ct)).ToLowerInvariant();
             body.Position = 0;
-            var name = "wl-" + Guid.NewGuid().ToString("N") + (foto.ContentType == "image/png" ? ".png" : ".jpg");
-            var file = new WlStoredFile(Key(kind, id, name), name, foto.ContentType, body.Length, hash, DateTimeOffset.UtcNow);
+            var name = "wl-" + Guid.NewGuid().ToString("N") + "." + extensao;
+            var file = new WlStoredFile(Key(kind, id, name), name, PoliticaUpload.ContentTypeDe(extensao), body.Length, hash, DateTimeOffset.UtcNow);
             await _pipeline.SaveAsync(file, body, WlUsuarioId.Value, () => commit(file),
                 () => _references.ExistsAsync(file.Key, CancellationToken.None), ct);
             if (depois != null) await depois(file, body.ToArray());

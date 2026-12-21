@@ -1,4 +1,5 @@
-﻿using System;
+﻿using Veiculando.Shared.Uploads;
+using System;
 using System.Collections.Generic;
 using System.Data.Entity;
 using System.IO;
@@ -48,7 +49,7 @@ public sealed class AppArteFinalController : ControllerBase
     /// As mesmas da entidade <c>ArteFinal</c> do Core (VEI-RD-156f): ela recusa qualquer outra, e a
     /// recusa vinha depois do envio, deixando o arquivo órfão no FileServer.
     /// </summary>
-    public static readonly string[] ExtensoesPadrao = { "pdf", "mp4" };
+    public static readonly string[] ExtensoesPadrao = PoliticaUpload.ArteFinal.Extensoes.ToArray();
 
     private static readonly string[] Letras = { "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L" };
 

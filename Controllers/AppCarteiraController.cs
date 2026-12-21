@@ -1,4 +1,5 @@
-﻿using System;
+﻿using Veiculando.Shared.Uploads;
+using System;
 using System.ComponentModel.DataAnnotations;
 using System.Data;
 using System.Data.Entity;
@@ -46,7 +47,6 @@ namespace Veiculando.WhiteLabel.Api.Controllers;
 [Authorize]
 public sealed class AppCarteiraController : ControllerBase
 {
-    private const long TamanhoMaximo = 10 * 1024 * 1024;
 
     private readonly VeiculandoDataContext _db;
     private readonly ITenantQueries _tenant;
@@ -179,7 +179,7 @@ public sealed class AppCarteiraController : ControllerBase
         if (recusa != null) return recusa;
         if (type != WlCarteiraDocumento.TipoContratoSocial && type != WlCarteiraDocumento.TipoResponsavel)
             return BadRequest(new { message = "Tipo de documento inválido." });
-        if (!_validation.IsValidFile(file, TamanhoMaximo, out var erro)) return BadRequest(new { message = erro });
+        if (!_validation.Validar(file, PoliticaUpload.Documento, out var tipoArquivo, out var erro)) return BadRequest(new { message = erro });
         var carteira = await MinhaAsync(id, vendedora, ct);
         if (carteira == null) return NotFound();
         // Checado antes do upload: o domínio recusaria depois, com o arquivo já no storage.
@@ -192,16 +192,16 @@ public sealed class AppCarteiraController : ControllerBase
         body.Position = 0;
         var hash = Convert.ToHexString(await SHA256.HashDataAsync(body, ct)).ToLowerInvariant();
         body.Position = 0;
-        var extensao = file.ContentType switch { "application/pdf" => ".pdf", "image/png" => ".png", _ => ".jpg" };
+        var extensao = "." + tipoArquivo; // VEI-RD-156b: pelo conteúdo, não pelo ContentType do navegador
         var nome = "wl-" + Guid.NewGuid().ToString("N") + extensao;
         var key = $"tenant-{_tenant.AfiliadaId}/{WlUploadKey.Carteira}/{carteira.ClienteId}/{nome}";
         var original = Path.GetFileName(file.FileName);
         original = original.Substring(0, Math.Min(original.Length, 255));
 
-        await _pipeline.SaveAsync(new WlStoredFile(key, nome, file.ContentType, body.Length, hash, DateTimeOffset.UtcNow),
+        await _pipeline.SaveAsync(new WlStoredFile(key, nome, PoliticaUpload.ContentTypeDe(extensao), body.Length, hash, DateTimeOffset.UtcNow),
             body, vendedora, async () =>
             {
-                carteira.AnexarDocumento(original, key, file.ContentType, body.Length, type, vendedora);
+                carteira.AnexarDocumento(original, key, PoliticaUpload.ContentTypeDe(extensao), body.Length, type, vendedora);
                 await _db.SaveChangesAsync(ct);
             }, () => _references.ExistsAsync(key, CancellationToken.None), ct);
         return Ok(new { type, documentosCompletos = carteira.DocumentosCompletosPara(await PessoaFisicaAsync(carteira, ct)) });
