@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Data.Entity;
 using System.IO;
@@ -44,8 +44,11 @@ public sealed class AppArteFinalController : ControllerBase
     private const string SemPermissao = "Só quem criou a campanha pode alterar a arte final.";
 
     /// <summary>Formato sem extensões cadastradas: os tipos de arte mais comuns.</summary>
-    public static readonly string[] ExtensoesPadrao =
-        { "pdf", "jpg", "jpeg", "png", "tif", "tiff", "ai", "eps", "psd", "cdr", "mp4", "mov" };
+    /// <summary>
+    /// As mesmas da entidade <c>ArteFinal</c> do Core (VEI-RD-156f): ela recusa qualquer outra, e a
+    /// recusa vinha depois do envio, deixando o arquivo órfão no FileServer.
+    /// </summary>
+    public static readonly string[] ExtensoesPadrao = { "pdf", "mp4" };
 
     private static readonly string[] Letras = { "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L" };
 
@@ -294,6 +297,7 @@ public sealed class AppArteFinalController : ControllerBase
             .Split(new[] { ';', ',', '|', ' ' }, StringSplitOptions.RemoveEmptyEntries)
             .Select(e => e.Trim().TrimStart('.').ToLowerInvariant())
             .Where(e => e.Length > 0)
+            .Where(e => ExtensoesPadrao.Contains(e))
             .Distinct()
             .ToArray();
         return lista.Length > 0 ? lista : ExtensoesPadrao;

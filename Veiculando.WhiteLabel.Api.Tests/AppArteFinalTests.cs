@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Data.Entity;
 using System.Linq;
 using System.Net;
@@ -66,7 +66,7 @@ public sealed class AppArteFinalTests
         vazio.GetProperty("formatos").EnumerateArray().Select(f => f.GetProperty("id").GetInt32())
             .Should().Equal(new[] { formatoTela, formatoLona }, "só formatos desta exibidora, digital primeiro");
         vazio.GetProperty("formatos")[1].GetProperty("extensoes").EnumerateArray().Select(e => e.GetString())
-            .Should().Equal("pdf", "jpg");
+            .Should().Equal(new[] { "pdf" }, "o jpg do formato fica de fora: o Core só aceita PDF e MP4 (VEI-RD-156f)");
 
         (await app.PostAsJsonAsync($"{url}/motivos", new { nome = " " })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
         var a = await CriarMotivoAsync(app, url, "Verão");
@@ -82,7 +82,10 @@ public sealed class AppArteFinalTests
         (await EnviarAsync(app, url, idB, formatoDali, "arte.pdf")).StatusCode.Should().Be(HttpStatusCode.BadRequest);
         var exe = await EnviarAsync(app, url, idB, formatoLona, "arte.exe");
         exe.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-        (await exe.Content.ReadAsStringAsync()).Should().Contain("PDF, JPG");
+        (await exe.Content.ReadAsStringAsync()).Should().Contain("Use: PDF.");
+        // VEI-RD-156f: a entidade ArteFinal do Core só aceita PDF e MP4; JPG e PNG param aqui.
+        (await EnviarAsync(app, url, idB, formatoLona, "arte.jpg")).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await EnviarAsync(app, url, idB, formatoTela, "arte.png")).StatusCode.Should().Be(HttpStatusCode.BadRequest);
         factory.FileServer.Conteudos.Should().BeEmpty();
 
         factory.FileServer.FalharUploadConteudo = true;
