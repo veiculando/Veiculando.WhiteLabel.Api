@@ -244,4 +244,6 @@
 # Cnpj.DeAnunciante, WlCarteiraCliente.DocumentosCompletosPara). SHA de `gh pr view 415 --json mergeCommit`.
 # VEI-RD-164: c0da749877 e o commit de MERGE da PR Core #419 em main (Campanha.Update
 # publico). Contem 6e8bd96c. SHA de `gh pr view 419 --json mergeCommit`.
-c0da749877f8e69af0b996f8890ac86da3928a8c
+# VEI-SUP-90: c7dd3f8cef e o commit de MERGE da PR Core #423 em main (nome do periodo
+# mensal em pt-BR). Contem c0da7498. SHA de `gh pr view 423 --json mergeCommit`.
+c7dd3f8cef89b50090cbefdf5ca63b4b1d5fa764
