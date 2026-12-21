@@ -1,3 +1,4 @@
+﻿using Veiculando.Shared.Uploads;
 using System;
 using System.IO;
 using System.Linq;
@@ -47,7 +48,7 @@ public static class CampoImagemCaminho
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
     public static string ContentType(string caminho) =>
-        caminho.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ? "image/png" : "image/jpeg";
+        PoliticaUpload.ContentTypeDe(caminho) is var tipo && tipo.StartsWith("image/") ? tipo : "image/jpeg";
 
     /// <summary>Chave do storage WL (prefixo <c>wl-upload:</c>) ou caminho legado em <c>conteudo/checking/</c>.</summary>
     public static (string ChaveWl, string Legado)? Checking(string urlArquivo)

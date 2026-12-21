@@ -1,8 +1,10 @@
+﻿using Veiculando.Shared.Uploads;
 using System;
 using System.IO;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.Formats.Jpeg;
 using SixLabors.ImageSharp.Formats.Png;
+using SixLabors.ImageSharp.Formats.Webp;
 using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Processing;
 
@@ -57,11 +59,11 @@ namespace Veiculando.WhiteLabel.Api.Services
                     jpg.Mutate(x => reduzida = Ajustar(x));
                     return new FotoPecaPreparada(SalvarJpgSemMetadados(jpg), "image/jpeg", reduzida);
                 }
-                if (formato is not PngFormat) return null;
+                if (formato is not PngFormat && formato is not WebpFormat) return null; // VEI-RD-156b
 
                 using var png = Image.Load<Rgba32>(original);
                 png.Mutate(x => Ajustar(x.BackgroundColor(Color.White)));
-                return new FotoPecaPreparada(SalvarJpgSemMetadados(png), "image/png", true);
+                return new FotoPecaPreparada(SalvarJpgSemMetadados(png), formato.DefaultMimeType, true);
             }
             catch (Exception ex) when (ex is ImageFormatException or ImageProcessingException or NotSupportedException) { return null; }
         }

@@ -246,4 +246,6 @@
 # publico). Contem 6e8bd96c. SHA de `gh pr view 419 --json mergeCommit`.
 # VEI-SUP-90: c7dd3f8cef e o commit de MERGE da PR Core #423 em main (nome do periodo
 # mensal em pt-BR). Contem c0da7498. SHA de `gh pr view 423 --json mergeCommit`.
-c7dd3f8cef89b50090cbefdf5ca63b4b1d5fa764
+# VEI-RD-156b: 0d0baf4a9d e o commit de MERGE da PR Core #439 em main (PoliticaUpload,
+# regra unica de upload). Contem c7dd3f8c. SHA de `gh pr view 439 --json mergeCommit`.
+0d0baf4a9d04b0ae70e40657639cbac27834f068

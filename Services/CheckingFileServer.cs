@@ -1,3 +1,4 @@
+﻿using Veiculando.Shared.Uploads;
 using System;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -39,7 +40,7 @@ namespace Veiculando.WhiteLabel.Api.Services
 
         public static string Caminho(string codigoPedidoInsercao, string codigoPeca, string contentType, DateTime agora) =>
             "checking/" + FileHelper.NormalizeFileName(
-                $"exib/{codigoPedidoInsercao}/{codigoPeca}_{agora.Ticks}{(contentType == "image/png" ? ".png" : ".jpg")}");
+                $"exib/{codigoPedidoInsercao}/{codigoPeca}_{agora.Ticks}.{PoliticaUpload.ExtensaoDe(contentType) ?? "jpg"}");
 
         public async Task<string> EnviarAsync(string codigoPedidoInsercao, string codigoPeca, byte[] foto, string contentType,
             DateTime agora, CancellationToken ct)

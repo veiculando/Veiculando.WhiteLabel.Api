@@ -1,3 +1,4 @@
+﻿using Veiculando.Shared.Uploads;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -53,6 +54,19 @@ namespace Veiculando.WhiteLabel.Api.Services
 
             errorMessage = "Tipo de arquivo não permitido. Somente JPG, PNG e PDF são aceitos.";
             return false;
+        }
+
+        public bool Validar(IFormFile file, RegraUpload regra, out string extensao, out string erro)
+        {
+            extensao = null;
+            if (file == null || file.Length == 0) { erro = "Arquivo inválido ou vazio."; return false; }
+            if (!regra.AceitaTamanho(file.Length)) { erro = regra.MensagemTamanho; return false; }
+            using var stream = file.OpenReadStream();
+            var inicio = new byte[1024];
+            var lidos = stream.ReadAtLeast(inicio, inicio.Length, throwOnEndOfStream: false);
+            extensao = regra.DetectarExtensao(file.FileName, inicio.Take(lidos).ToArray());
+            erro = extensao == null ? regra.MensagemFormato : null;
+            return extensao != null;
         }
 
         public string SanitizeFileName(string originalFileName)

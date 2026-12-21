@@ -1,3 +1,4 @@
+﻿using Veiculando.Shared.Uploads;
 using System;
 using System.Collections.Generic;
 using System.Data.Entity;
@@ -55,7 +56,7 @@ public sealed class AppKycDocumentsController : ControllerBase
         if (!TryUser(out var userId)) return Unauthorized();
         if (!ValidType(type))
             return BadRequest(new { message = "Tipo de documento inválido." });
-        if (!_validation.IsValidFile(file, 10 * 1024 * 1024, out var error))
+        if (!_validation.Validar(file, PoliticaUpload.Documento, out _, out var error))
             return BadRequest(new { message = error });
         var onboarding = await WritableOnboarding(userId, ct);
         if (onboarding == null)
@@ -77,7 +78,7 @@ public sealed class AppKycDocumentsController : ControllerBase
             types.Distinct().Count() != types.Count || types.Any(type => !ValidType(type)))
             return BadRequest(new { message = "Selecione até três tipos de documento diferentes, um arquivo para cada tipo." });
         for (var index = 0; index < files.Count; index++)
-            if (!_validation.IsValidFile(files[index], 10 * 1024 * 1024, out var error))
+            if (!_validation.Validar(files[index], PoliticaUpload.Documento, out _, out var error))
                 return BadRequest(new { message = $"Arquivo {index + 1}: {error}" });
 
         var onboarding = await WritableOnboarding(userId, ct);
@@ -126,18 +127,16 @@ public sealed class AppKycDocumentsController : ControllerBase
         body.Position = 0;
         var hash = Convert.ToHexString(await SHA256.HashDataAsync(body, ct)).ToLowerInvariant();
         body.Position = 0;
-        var extension = file.ContentType switch
-        {
-            "application/pdf" => ".pdf", "image/png" => ".png", _ => ".jpg"
-        };
+        if (!_validation.Validar(file, PoliticaUpload.Documento, out var tipoArquivo, out var invalido)) return BadRequest(new { message = invalido });
+        var extension = "." + tipoArquivo; // VEI-RD-156b: pelo conteúdo
         var name = "wl-" + Guid.NewGuid().ToString("N") + extension;
         var key = $"tenant-{_tenant.AfiliadaId}/kyc/{userId}/{name}";
-        var stored = new WlStoredFile(key, name, file.ContentType, body.Length, hash, DateTimeOffset.UtcNow);
+        var stored = new WlStoredFile(key, name, PoliticaUpload.ContentTypeDe(extension), body.Length, hash, DateTimeOffset.UtcNow);
         await _pipeline.SaveAsync(stored, body, userId, async () =>
         {
             foreach (var previous in onboarding.Documentos.Where(d => d.Ativo && d.Tipo == type)) previous.Desativar();
             _db.WlAppDocumentos.Add(new WlAppDocumento(onboarding, Path.GetFileName(file.FileName).Substring(0, Math.Min(Path.GetFileName(file.FileName).Length, 255)), key,
-                file.ContentType, body.Length, type));
+                PoliticaUpload.ContentTypeDe(extension), body.Length, type));
             await _db.SaveChangesAsync(ct);
         }, () => _references.ExistsAsync(key, CancellationToken.None), ct);
         return null;

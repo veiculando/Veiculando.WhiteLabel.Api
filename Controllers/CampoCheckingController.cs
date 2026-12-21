@@ -1,3 +1,4 @@
+﻿using Veiculando.Shared.Uploads;
 using System;
 using System.ComponentModel.DataAnnotations;
 using System.Data.Entity;
@@ -77,9 +78,9 @@ public sealed class CampoCheckingController : CampoControllerBase
         var existente = await Gravada(idCliente, ct);
         if (existente != null) return await Responder(existente, id, idPeca, ct);
 
-        if (!_validation.IsValidFile(pedido.Foto, LimiteFoto, out var erro)) return BadRequest(new { message = erro });
-        if (pedido.Foto.ContentType != "image/jpeg" && pedido.Foto.ContentType != "image/png")
-            return BadRequest(new { message = "Envie uma foto JPG ou PNG." });
+        // VEI-RD-156b: formatos e limite da PoliticaUpload; a extensão vem do conteúdo.
+        if (!_validation.Validar(pedido.Foto, PoliticaUpload.Checking, out var extensao, out var erro)) return BadRequest(new { message = erro });
+        var tipoFoto = PoliticaUpload.ContentTypeDe(extensao);
 
         // Pre-condicoes do Core antes de subir o arquivo. Sem item, o Core so
         // devolve checking_indisponivel depois de todas as outras recusas.
@@ -121,10 +122,10 @@ public sealed class CampoCheckingController : CampoControllerBase
         corpo.Position = 0;
         var hash = Convert.ToHexString(await SHA256.HashDataAsync(corpo, ct)).ToLowerInvariant();
         corpo.Position = 0;
-        var nome = "wl-" + Guid.NewGuid().ToString("N") + (pedido.Foto.ContentType == "image/png" ? ".png" : ".jpg");
+        var nome = "wl-" + Guid.NewGuid().ToString("N") + "." + extensao;
         // Mesmo formato de chave do UploadsController: download e reconciliador ja a reconhecem.
         var arquivo = new WlStoredFile($"tenant-{AfiliadaId}/checking/{item.IdPedidoItem}/{nome}", nome,
-            pedido.Foto.ContentType, corpo.Length, hash, DateTimeOffset.UtcNow);
+            tipoFoto, corpo.Length, hash, DateTimeOffset.UtcNow);
         var comando = new ComandoCheckingCampo(idCliente, OperadorId, idPeca, pedido.Hora.Value, pedido.Latitude.Value,
             pedido.Longitude.Value, pedido.Modelo, pedido.Sistema, pedido.VersaoApp,
             WlUploadReferences.Prefix + arquivo.Key, checked((int)arquivo.Size), recebido);
@@ -167,7 +168,7 @@ public sealed class CampoCheckingController : CampoControllerBase
         if (existente == null)
         {
             existente = await Gravada(idCliente, ct);
-            await CopiarParaFileServer(existente, corpo.ToArray(), pedido.Foto.ContentType, ct);
+            await CopiarParaFileServer(existente, corpo.ToArray(), tipoFoto, ct);
         }
         return await Responder(existente, id, idPeca, ct);
     }
