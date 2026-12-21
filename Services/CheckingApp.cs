@@ -8,6 +8,10 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using PdfSharpCore.Drawing;
 using PdfSharpCore.Pdf;
+using SixLabors.ImageSharp;
+using SixLabors.ImageSharp.Formats.Jpeg;
+using SixLabors.ImageSharp.PixelFormats;
+using SixLabors.ImageSharp.Processing;
 using Veiculando.Data.Contexts;
 using Veiculando.Domain.Entities;
 using Veiculando.Domain.Enums;
@@ -145,7 +149,9 @@ public sealed class CheckingApp
                 await using var conteudo = imagem.Conteudo;
                 using var copia = new MemoryStream();
                 await conteudo.CopyToAsync(copia, ct);
-                fotos[f.Id] = copia.ToArray();
+                // Só a miniatura fica na memória: são até 400 fotos, e a de celular passa de 3 MB.
+                var miniatura = Miniatura(copia.ToArray());
+                if (miniatura != null) fotos[f.Id] = miniatura;
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -155,7 +161,28 @@ public sealed class CheckingApp
         return GerarPdf(c, fotos);
     }
 
-    internal static byte[] GerarPdf(CheckingCampanhaApp c, IReadOnlyDictionary<int, byte[]> fotos)
+    /// <summary>
+    /// Foto no tamanho da moldura do PDF (120 x 90 pt, perto de 290 dpi), recortada como o
+    /// <see cref="ResumoSimulacao.DesenharFoto"/> faria. Null se não for imagem ou passar do teto de pixels.
+    /// </summary>
+    public static byte[] Miniatura(byte[] original)
+    {
+        try
+        {
+            var info = Image.Identify(original);
+            if (info == null || (long)info.Width * info.Height > FotoPecaImagem.PixelsMaximos) return null;
+            using var imagem = Image.Load<Rgba32>(original);
+            imagem.Mutate(x => x.AutoOrient().BackgroundColor(Color.White)
+                .Resize(new ResizeOptions { Mode = ResizeMode.Crop, Size = new Size(480, 360) }));
+            imagem.Metadata.ExifProfile = null;
+            using var saida = new MemoryStream();
+            imagem.SaveAsJpeg(saida, new JpegEncoder { Quality = 80 });
+            return saida.ToArray();
+        }
+        catch (Exception ex) when (ex is ImageFormatException or ImageProcessingException or NotSupportedException) { return null; }
+    }
+
+    public static byte[] GerarPdf(CheckingCampanhaApp c, IReadOnlyDictionary<int, byte[]> fotos)
     {
         using var document = new PdfDocument();
         document.Info.Title = $"Checking {c.CampanhaCodigo}";
