@@ -113,6 +113,7 @@ namespace Veiculando.WhiteLabel.Api.Configurations
             services.AddScoped<Services.RepeticaoPedido>();
             services.AddScoped<Services.ProducaoCampanhaApp>();
             services.AddScoped<Services.ResumoSimulacao>();
+            services.AddScoped<Services.CheckingApp>(); // VEI-RD-199
 
             // Segunda camada de limite do esqueci-senha, por hash do e-mail e
             // independente de IP (ver PasswordResetAttemptGuard). Singleton: o
