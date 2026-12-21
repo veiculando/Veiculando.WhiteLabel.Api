@@ -102,6 +102,126 @@ public sealed class AppCampaignsTests
         afterUnlink.RootElement.EnumerateArray().Should().NotContain(c => c.GetProperty("codigo").GetString() == "CAMP1");
     }
 
+    [Fact]
+    public async Task Pedido_detalhe_soma_so_itens_da_exibidora_e_respeita_o_escopo()
+    {
+        // VEI-RD-69a/b/e.
+        const int tenant = 9383;
+        const int outro = 9384;
+        const string email = "pedido-9383@exemplo.com";
+        const string emailOutro = "pedido-9384@exemplo.com";
+
+        var pecaOutro = await PrepareAsync(outro, emailOutro, "P-PED-9384", 9384);
+        await ApproveAsync(outro, emailOutro);
+        using (var factoryOutro = new WlApiFactory(_db, outro))
+        using (var clientOutro = await AppClientAsync(factoryOutro, emailOutro))
+            await OrderAsync(clientOutro, pecaOutro, "APP9384", "pedido-9384");
+
+        var peca = await PrepareAsync(tenant, email, "P-PED-9383", 9383);
+        await ApproveAsync(tenant, email);
+        using var factory = new WlApiFactory(_db, tenant);
+        using var client = await AppClientAsync(factory, email);
+        await OrderAsync(client, peca, "APP9383", "pedido-9383");
+
+        using var detailJson = JsonDocument.Parse(await client.GetStringAsync("/api/wl/app/campaigns/CAMP1"));
+        var codigos = detailJson.RootElement.GetProperty("pedidos").EnumerateArray().Select(p => p.GetProperty("codigo").GetString()!).ToList();
+        codigos.Should().NotBeEmpty();
+
+        foreach (var codigo in codigos)
+        {
+            decimal tabela, bruto, comissao, liquido;
+            int itens;
+            using (var ctx = new VeiculandoDataContext())
+            {
+                var doPedido = ctx.PedidoItens.Where(i => i.Pedido.Codigo == codigo && i.Pedido.IdCampanha == 1
+                    && i.Peca.Local.IdAfiliada == tenant && i.Status != Veiculando.Domain.Enums.StatusPedidoItemEnum.Deletado);
+                itens = await doPedido.CountAsync();
+                tabela = await doPedido.SumAsync(i => i.ValorTabela);
+                bruto = await doPedido.SumAsync(i => i.ValorBruto);
+                comissao = await doPedido.SumAsync(i => i.ValorComissaoAgencia);
+                liquido = await doPedido.SumAsync(i => i.ValorLiquidoVeiculacao);
+            }
+
+            var resposta = await client.GetAsync($"/api/wl/app/campaigns/CAMP1/pedidos/{codigo}");
+            resposta.StatusCode.Should().Be(HttpStatusCode.OK, await resposta.Content.ReadAsStringAsync());
+            using var json = JsonDocument.Parse(await resposta.Content.ReadAsStringAsync());
+            var root = json.RootElement;
+            root.GetProperty("codigo").GetString().Should().Be(codigo);
+            root.GetProperty("campanha").GetProperty("codigo").GetString().Should().Be("CAMP1");
+            var fin = root.GetProperty("financeiro");
+            fin.GetProperty("valorTabela").GetDecimal().Should().Be(tabela);
+            fin.GetProperty("valorBruto").GetDecimal().Should().Be(bruto);
+            fin.GetProperty("comissaoAgencia").GetDecimal().Should().Be(comissao);
+            fin.GetProperty("valorLiquidoVeiculacao").GetDecimal().Should().Be(liquido);
+            var exec = root.GetProperty("execucao");
+            exec.GetProperty("budget").GetDecimal().Should().Be(bruto);
+            (exec.GetProperty("confirmadas").GetProperty("valor").GetDecimal() + exec.GetProperty("emAberto").GetProperty("valor").GetDecimal())
+                .Should().Be(bruto);
+            root.GetProperty("itens").GetArrayLength().Should().Be(itens);
+            root.GetProperty("itens").EnumerateArray().Should().OnlyContain(i => i.GetProperty("codigo").GetString() == "P-PED-9383");
+        }
+
+        // Pedido de outra campanha ou inexistente: 404.
+        (await client.GetAsync("/api/wl/app/campaigns/CAMP1/pedidos/NAO-EXISTE")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await client.GetAsync($"/api/wl/app/campaigns/NAO-EXISTE/pedidos/{codigos[0]}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public async Task Detalhe_traz_desconto_comissao_e_ultima_atualizacao_do_pedido()
+    {
+        // VEI-RD-196c: subtítulos dos cards de valores e coluna "Última atualização" do Figma.
+        const int tenant = 9385;
+        const string email = "valores-9385@exemplo.com";
+        var peca = await PrepareAsync(tenant, email, "P-VAL-9385", 9385);
+        await ApproveAsync(tenant, email);
+        using var factory = new WlApiFactory(_db, tenant);
+        using var client = await AppClientAsync(factory, email);
+        await OrderAsync(client, peca, "APP9385", "valores-9385");
+
+        // Itens desta exibidora com tabela 1.000, desconto 120 (12%) e comissão 50 cada.
+        using (var ctx = new VeiculandoDataContext())
+            await ctx.Database.ExecuteSqlCommandAsync(@"
+UPDATE i SET ValorTabela = 1000, ValorDescontoNegociado = 120, ValorComissaoAgencia = 50
+FROM dbo.PedidoItem i JOIN dbo.Peca pc ON pc.Id = i.IdPeca JOIN dbo.Local l ON l.Id = pc.IdLocal
+JOIN dbo.Pedido p ON p.Id = i.IdPedido
+WHERE l.IdAfiliada = @p0 AND p.IdCampanha = 1;", tenant);
+
+        // Só pedidos Solicitados (pendentes): desconto já conta, comissão ainda não.
+        using (var json = JsonDocument.Parse(await client.GetStringAsync("/api/wl/app/campaigns/CAMP1")))
+        {
+            var root = json.RootElement;
+            root.GetProperty("descontoNegociadoPercentual").GetDecimal().Should().Be(12m);
+            root.GetProperty("comissaoAgencia").ValueKind.Should().Be(JsonValueKind.Null, "comissão é dos pedidos confirmados");
+        }
+
+        // Um pedido confirmado: a comissão dos itens dele aparece; a data vem do pedido, em UTC.
+        string confirmado;
+        int itensConfirmados;
+        DateTime atualizacao;
+        using (var ctx = new VeiculandoDataContext())
+        {
+            var pedido = await ctx.Pedidos.Where(p => p.IdCampanha == 1 && p.Itens.Any(i => i.Peca.Local.IdAfiliada == tenant))
+                .OrderBy(p => p.Id).FirstAsync();
+            confirmado = pedido.Codigo;
+            await ctx.Database.ExecuteSqlCommandAsync(
+                "UPDATE dbo.Pedido SET Status = 1, DataAtualizacao = '2026-07-20T13:45:00' WHERE Id = @p0", pedido.Id);
+            itensConfirmados = await ctx.PedidoItens.CountAsync(i => i.IdPedido == pedido.Id && i.Peca.Local.IdAfiliada == tenant
+                && i.Status != Veiculando.Domain.Enums.StatusPedidoItemEnum.Deletado);
+            atualizacao = new DateTime(2026, 7, 20, 13, 45, 0, DateTimeKind.Utc);
+        }
+
+        using (var json = JsonDocument.Parse(await client.GetStringAsync("/api/wl/app/campaigns/CAMP1")))
+        {
+            var root = json.RootElement;
+            root.GetProperty("comissaoAgencia").GetDecimal().Should().Be(50m * itensConfirmados);
+            root.GetProperty("descontoNegociadoPercentual").GetDecimal().Should().Be(12m);
+            var linha = root.GetProperty("pedidos").EnumerateArray().Single(p => p.GetProperty("codigo").GetString() == confirmado);
+            var texto = linha.GetProperty("ultimaAtualizacao").GetString()!;
+            texto.Should().EndWith("Z", "o App converte para o fuso de quem vê");
+            DateTime.Parse(texto, null, System.Globalization.DateTimeStyles.AdjustToUniversal).Should().Be(atualizacao);
+        }
+    }
+
     private static async Task OrderAsync(HttpClient client, int piece, string period, string key)
     {
         var quoteResponse = await client.PostAsJsonAsync("/api/wl/app/checkout/quote",
