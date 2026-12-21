@@ -256,7 +256,7 @@ public sealed class AppCampaignsController : ControllerBase
                 i.ValorDescontoNegociado,
                 i.ValorBruto,
                 i.ValorComissaoAgencia,
-                i.ValorLiquidoVeiculacao
+                i.ValorLiquidoAnunciante
             })
             .ToListAsync(ct);
         if (itens.Count == 0) return NotFound(new { message = "Pedido não encontrado nesta campanha." });
@@ -266,7 +266,9 @@ public sealed class AppCampaignsController : ControllerBase
         var desconto = itens.Sum(i => i.ValorDescontoNegociado);
         var bruto = itens.Sum(i => i.ValorBruto);
         var comissao = itens.Sum(i => i.ValorComissaoAgencia);
-        var liquido = itens.Sum(i => i.ValorLiquidoVeiculacao);
+        // Bruto − comissão (PedidoItem.ValorLiquidoAnunciante). O ValorLiquidoVeiculacao do Core é o
+        // repasse da exibidora e não pode aparecer para a agência (VEI-RD-69).
+        var liquido = itens.Sum(i => i.ValorLiquidoAnunciante);
         static decimal Pct(decimal parte, decimal todo) => todo == 0 ? 0 : Math.Round(parte / todo * 100, 2);
 
         var confirmados = itens.Where(i => i.StatusItem is StatusPedidoItemEnum.Confirmado
