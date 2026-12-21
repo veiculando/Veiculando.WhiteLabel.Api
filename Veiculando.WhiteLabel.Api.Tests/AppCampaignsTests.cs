@@ -139,7 +139,7 @@ public sealed class AppCampaignsTests
                 tabela = await doPedido.SumAsync(i => i.ValorTabela);
                 bruto = await doPedido.SumAsync(i => i.ValorBruto);
                 comissao = await doPedido.SumAsync(i => i.ValorComissaoAgencia);
-                liquido = await doPedido.SumAsync(i => i.ValorLiquidoVeiculacao);
+                liquido = await doPedido.SumAsync(i => i.ValorLiquidoAnunciante);
             }
 
             var resposta = await client.GetAsync($"/api/wl/app/campaigns/CAMP1/pedidos/{codigo}");
@@ -153,6 +153,7 @@ public sealed class AppCampaignsTests
             fin.GetProperty("valorBruto").GetDecimal().Should().Be(bruto);
             fin.GetProperty("comissaoAgencia").GetDecimal().Should().Be(comissao);
             fin.GetProperty("valorLiquidoVeiculacao").GetDecimal().Should().Be(liquido);
+            fin.GetProperty("valorLiquidoVeiculacao").GetDecimal().Should().Be(bruto - comissao, "o card mostra Bruto − Comissão, não o repasse da exibidora");
             var exec = root.GetProperty("execucao");
             exec.GetProperty("budget").GetDecimal().Should().Be(bruto);
             (exec.GetProperty("confirmadas").GetProperty("valor").GetDecimal() + exec.GetProperty("emAberto").GetProperty("valor").GetDecimal())
